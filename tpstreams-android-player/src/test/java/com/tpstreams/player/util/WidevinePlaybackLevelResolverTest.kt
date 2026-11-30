@@ -1,6 +1,8 @@
 package com.tpstreams.player.util
 
+import androidx.annotation.OptIn
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import org.junit.Assert.assertFalse
@@ -91,6 +93,7 @@ class WidevinePlaybackLevelResolverTest {
         assertFalse(WidevinePlaybackLevelResolver.isDrmFallbackError(urlError))
     }
 
+    @OptIn(UnstableApi::class)
     @Test
     fun `isDrmFallbackError detects MediaCodecDecoderException with secure codecInfo`() {
         val secureCodecInfo = MediaCodecInfo.newInstance(

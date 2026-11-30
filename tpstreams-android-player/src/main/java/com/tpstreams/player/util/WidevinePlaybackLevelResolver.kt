@@ -6,7 +6,9 @@ import android.media.DeniedByServerException
 import android.media.MediaDrm
 import android.os.Build
 import android.util.Log
+import androidx.annotation.OptIn
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
 import com.tpstreams.player.constants.drmLicenseHttpStatus
 import kotlinx.coroutines.CoroutineScope
@@ -180,6 +182,7 @@ internal object WidevinePlaybackLevelResolver {
         return false
     }
 
+    @OptIn(UnstableApi::class)
     private fun isSecureDecoderFailure(error: PlaybackException): Boolean {
         var cause: Throwable? = error.cause
         while (cause != null) {
