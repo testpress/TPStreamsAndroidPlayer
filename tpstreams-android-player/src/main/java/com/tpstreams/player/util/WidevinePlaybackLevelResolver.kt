@@ -162,6 +162,7 @@ internal object WidevinePlaybackLevelResolver {
                 PlaybackException.ERROR_CODE_DRM_SYSTEM_ERROR,
                 PlaybackException.ERROR_CODE_DRM_DISALLOWED_OPERATION,
                 PlaybackException.ERROR_CODE_DECODER_INIT_FAILED -> true
+                PlaybackException.ERROR_CODE_DECODING_FAILED -> isSecureDecoderFailure(error)
                 else -> false
             }
         ) {
@@ -170,6 +171,22 @@ internal object WidevinePlaybackLevelResolver {
         var cause: Throwable? = error.cause
         while (cause != null) {
             if (cause is android.media.MediaCodec.CryptoException) {
+                return true
+            }
+            cause = cause.cause
+        }
+        return false
+    }
+
+    private fun isSecureDecoderFailure(error: PlaybackException): Boolean {
+        var cause: Throwable? = error.cause
+        while (cause != null) {
+            if (cause is androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException &&
+                cause.codecInfo?.name?.endsWith(".secure", ignoreCase = true) == true
+            ) {
+                return true
+            }
+            if (cause.message?.contains(".secure", ignoreCase = true) == true) {
                 return true
             }
             cause = cause.cause

@@ -55,4 +55,29 @@ class WidevinePlaybackLevelResolverTest {
         )
         assertFalse(WidevinePlaybackLevelResolver.isDrmFallbackError(genericLicenseError))
     }
+
+    @Test
+    fun `isDrmFallbackError detects secure decoder ERROR_CODE_DECODING_FAILED`() {
+        val secureDecoderCause = RuntimeException(
+            "Decoder failed: OMX.Exynos.avc.dec.secure",
+            IllegalStateException(),
+        )
+        val secureDecodingError = PlaybackException(
+            "Playback: ExoPlayer: 4003 - ERROR_CODE_DECODING_FAILED",
+            secureDecoderCause,
+            PlaybackException.ERROR_CODE_DECODING_FAILED,
+        )
+        assertTrue(WidevinePlaybackLevelResolver.isDrmFallbackError(secureDecodingError))
+
+        val nonSecureDecoderCause = RuntimeException(
+            "Decoder failed: OMX.qcom.video.decoder.avc",
+            IllegalStateException(),
+        )
+        val nonSecureDecodingError = PlaybackException(
+            "Playback: ExoPlayer: 4003 - ERROR_CODE_DECODING_FAILED",
+            nonSecureDecoderCause,
+            PlaybackException.ERROR_CODE_DECODING_FAILED,
+        )
+        assertFalse(WidevinePlaybackLevelResolver.isDrmFallbackError(nonSecureDecodingError))
+    }
 }
