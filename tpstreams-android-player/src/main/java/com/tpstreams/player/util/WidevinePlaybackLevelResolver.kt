@@ -6,7 +6,10 @@ import android.media.DeniedByServerException
 import android.media.MediaDrm
 import android.os.Build
 import android.util.Log
+import androidx.annotation.OptIn
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
 import com.tpstreams.player.constants.drmLicenseHttpStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,6 +40,7 @@ internal object WidevinePlaybackLevelResolver {
     private const val KEY_FORCE_L3 = "force_l3"
 
     private val WIDEVINE_UUID: UUID = UUID.fromString("edef8ba9-79d6-4ace-a3c8-27dcd51d21ed")
+    private val SECURE_DECODER_PATTERN = Regex("""\.secure(?![\w.-])""", RegexOption.IGNORE_CASE)
 
     private val provisioningClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -162,6 +166,7 @@ internal object WidevinePlaybackLevelResolver {
                 PlaybackException.ERROR_CODE_DRM_SYSTEM_ERROR,
                 PlaybackException.ERROR_CODE_DRM_DISALLOWED_OPERATION,
                 PlaybackException.ERROR_CODE_DECODER_INIT_FAILED -> true
+                PlaybackException.ERROR_CODE_DECODING_FAILED -> isSecureDecoderFailure(error)
                 else -> false
             }
         ) {
@@ -170,6 +175,24 @@ internal object WidevinePlaybackLevelResolver {
         var cause: Throwable? = error.cause
         while (cause != null) {
             if (cause is android.media.MediaCodec.CryptoException) {
+                return true
+            }
+            cause = cause.cause
+        }
+        return false
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun isSecureDecoderFailure(error: PlaybackException): Boolean {
+        var cause: Throwable? = error.cause
+        while (cause != null) {
+            if (cause is MediaCodecDecoderException &&
+                cause.codecInfo?.name?.endsWith(".secure", ignoreCase = true) == true
+            ) {
+                return true
+            }
+            val message = cause.message
+            if (message != null && SECURE_DECODER_PATTERN.containsMatchIn(message)) {
                 return true
             }
             cause = cause.cause
