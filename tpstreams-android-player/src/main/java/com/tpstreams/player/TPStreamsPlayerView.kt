@@ -50,7 +50,6 @@ class TPStreamsPlayerView @JvmOverloads constructor(
     private var playerControlView: TPStreamsPlayerControlView? = null
     private var orientationEventListener: OrientationListener? = null
     private var autoFullscreenOnRotateEnabled = true
-    private var autoFullscreenEnabled = false
     /**
      * The lifecycle manager is owned by [TPStreamsPlayer] and accessed here as a computed
      * property. This ensures the manager survives [setPlayer] surface-swap round-trips
@@ -281,7 +280,8 @@ class TPStreamsPlayerView @JvmOverloads constructor(
         if (!fullscreenMode.isInFullscreenMode()) {
             fullscreenMode.enterFullscreen()
         } else {
-            val isPhysicallyLandscape = orientationEventListener?.isCurrentlyLandscape == true
+            val isPhysicallyLandscape = orientationEventListener?.isCurrentlyLandscape == true ||
+                resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
             fullscreenMode.exitFullscreen(suppressAutoReentry = isPhysicallyLandscape)
         }
 
@@ -301,74 +301,56 @@ class TPStreamsPlayerView @JvmOverloads constructor(
                 getPlayer()?.suppressAutoFullscreenUntilPortrait = false
             }
             setOnChangeListener { isLandscape ->
-                post {
-                    if (isLandscape) {
-                        if (
-                            !fullscreenMode.isInFullscreenMode() &&
-                            getPlayer()?.suppressAutoFullscreenUntilPortrait != true
-                        ) {
-                            fullscreenMode.enterFullscreen()
-                        }
-                    } else {
-                        getPlayer()?.suppressAutoFullscreenUntilPortrait = false
-                        if (fullscreenMode.isInFullscreenMode()) {
-                            fullscreenMode.exitFullscreen(suppressAutoReentry = false)
-                        }
-                    }
-                }
+                post { applyAutoFullscreenForOrientation(isLandscape) }
             }
             start()
         }
-
-        autoFullscreenEnabled = true
     }
 
+    /**
+     * Stops the physical orientation sensor listener without changing [autoFullscreenOnRotateEnabled].
+     * Called during [onDetachedFromWindow] as well as [setAutoFullscreenOnRotateEnabled]; callers
+     * wanting to disable both sensor- and configuration-driven fullscreen should call
+     * `setAutoFullscreenOnRotateEnabled(false)`.
+     */
     fun disableAutoFullscreenOnRotate() {
         orientationEventListener?.stop()
         orientationEventListener = null
-        autoFullscreenEnabled = false
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        if (!autoFullscreenOnRotateEnabled) return
 
-        if (autoFullscreenOnRotateEnabled && !autoFullscreenEnabled) {
-            // Use playWhenReady (not isPlaying) to capture the player's intent. isPlaying is
-            // false during STATE_BUFFERING — which happens right after surface reattach inside a
-            // fullscreen transition — causing the inner post to incorrectly pause the player
-            // once it recovers from buffering.
-            val wasPlayingBefore = player?.playWhenReady ?: false
+        val isLandscape = when (newConfig.orientation) {
+            Configuration.ORIENTATION_LANDSCAPE -> true
+            Configuration.ORIENTATION_PORTRAIT -> false
+            else -> return
+        }
+        post { applyAutoFullscreenForOrientation(isLandscape) }
+    }
 
-            lifecycleManager?.setInTransition(true)
-            post {
-                when (newConfig.orientation) {
-                    Configuration.ORIENTATION_LANDSCAPE -> {
-                        if (getPlayer()?.suppressAutoFullscreenUntilPortrait != true) {
-                            setFullscreenButtonState(true)
-                            fullscreenMode.enterFullscreen()
-                        }
-                    }
-                    Configuration.ORIENTATION_PORTRAIT -> {
-                        getPlayer()?.suppressAutoFullscreenUntilPortrait = false
-                        setFullscreenButtonState(false)
-                        fullscreenMode.exitFullscreen(suppressAutoReentry = false)
-                    }
-                }
+    private fun applyAutoFullscreenForOrientation(isLandscape: Boolean) {
+        val decorView = (getActivity() as? ComponentActivity)?.window?.decorView
+        val isInDecorView = decorView != null && parent === decorView
+        var transitioned = false
 
-                post {
-                    if (wasPlayingBefore && player?.isPlaying == false) {
-                        player?.play()
-                    } else if (!wasPlayingBefore && player?.isPlaying == true) {
-                        player?.pause()
-                    }
-                    lifecycleManager?.setInTransition(false)
-
-                    val tpPlayer = getPlayer()
-                    if (tpPlayer != null) {
-                        updateLiveStreamUI(tpPlayer.isLiveStream)
-                    }
-                }
+        if (isLandscape) {
+            val isSuppressed = getPlayer()?.suppressAutoFullscreenUntilPortrait == true
+            if (!isInDecorView && !fullscreenMode.isInFullscreenMode() && !fullscreenMode.isInTransition() && !isSuppressed) {
+                fullscreenMode.enterFullscreen()
+                transitioned = true
             }
+        } else {
+            getPlayer()?.suppressAutoFullscreenUntilPortrait = false
+            if (isInDecorView && fullscreenMode.isInFullscreenMode() && !fullscreenMode.isInTransition()) {
+                fullscreenMode.exitFullscreen(suppressAutoReentry = false)
+                transitioned = true
+            }
+        }
+
+        if (transitioned) {
+            post { getPlayer()?.let { updateLiveStreamUI(it.isLiveStream) } }
         }
     }
 
