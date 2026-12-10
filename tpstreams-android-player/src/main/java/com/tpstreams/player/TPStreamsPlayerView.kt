@@ -333,17 +333,24 @@ class TPStreamsPlayerView @JvmOverloads constructor(
     private fun applyAutoFullscreenForOrientation(isLandscape: Boolean) {
         val decorView = (getActivity() as? ComponentActivity)?.window?.decorView
         val isInDecorView = decorView != null && parent === decorView
+        var transitioned = false
 
         if (isLandscape) {
             val isSuppressed = getPlayer()?.suppressAutoFullscreenUntilPortrait == true
             if (!isInDecorView && !fullscreenMode.isInFullscreenMode() && !fullscreenMode.isInTransition() && !isSuppressed) {
                 fullscreenMode.enterFullscreen()
+                transitioned = true
             }
         } else {
             getPlayer()?.suppressAutoFullscreenUntilPortrait = false
             if (isInDecorView && fullscreenMode.isInFullscreenMode() && !fullscreenMode.isInTransition()) {
                 fullscreenMode.exitFullscreen(suppressAutoReentry = false)
+                transitioned = true
             }
+        }
+
+        if (transitioned) {
+            post { getPlayer()?.let { updateLiveStreamUI(it.isLiveStream) } }
         }
     }
 
