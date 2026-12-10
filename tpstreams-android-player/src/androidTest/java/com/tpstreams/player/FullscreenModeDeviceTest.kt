@@ -1,6 +1,7 @@
 package com.tpstreams.player
 
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.widget.FrameLayout
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -272,6 +273,187 @@ class FullscreenModeDeviceTest {
                     newOriginalContainerRef,
                     newPlayerViewRef?.parent
                 )
+            }
+        }
+    }
+
+    @Test
+    fun configurationChangeToLandscape_entersFullscreen_andPortraitExitsFullscreen() {
+        val instrumentation = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+
+        ActivityScenario.launch(FullscreenTestActivity::class.java).use { scenario ->
+            lateinit var originalContainer: FrameLayout
+            lateinit var playerView: TPStreamsPlayerView
+
+            scenario.onActivity { activity ->
+                val rootLayout = FrameLayout(activity)
+                activity.setContentView(rootLayout)
+
+                originalContainer = FrameLayout(activity)
+                rootLayout.addView(originalContainer)
+
+                playerView = TPStreamsPlayerView(activity)
+                originalContainer.addView(playerView)
+            }
+
+            instrumentation.waitForIdleSync()
+
+            scenario.onActivity { activity ->
+                val landscapeConfig = Configuration(activity.resources.configuration).apply {
+                    orientation = Configuration.ORIENTATION_LANDSCAPE
+                }
+                playerView.dispatchConfigurationChanged(landscapeConfig)
+            }
+
+            instrumentation.waitForIdleSync()
+
+            scenario.onActivity { activity ->
+                assertTrue("Should enter fullscreen on landscape configuration change", playerView.isInFullscreenMode())
+                assertEquals(
+                    "PlayerView should be attached to DecorView in fullscreen",
+                    activity.window.decorView,
+                    playerView.parent
+                )
+
+                val portraitConfig = Configuration(activity.resources.configuration).apply {
+                    orientation = Configuration.ORIENTATION_PORTRAIT
+                }
+                playerView.dispatchConfigurationChanged(portraitConfig)
+            }
+
+            instrumentation.waitForIdleSync()
+
+            scenario.onActivity {
+                assertFalse("Should exit fullscreen on portrait configuration change", playerView.isInFullscreenMode())
+                assertEquals(
+                    "PlayerView should return to original container on portrait",
+                    originalContainer,
+                    playerView.parent
+                )
+            }
+        }
+    }
+
+    @Test
+    fun toggleFullscreenExitFromLandscape_suppressesImmediateLandscapeReentry() {
+        val instrumentation = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+
+        ActivityScenario.launch(FullscreenTestActivity::class.java).use { scenario ->
+            lateinit var originalContainer: FrameLayout
+            lateinit var playerView: TPStreamsPlayerView
+
+            scenario.onActivity { activity ->
+                val rootLayout = FrameLayout(activity)
+                activity.setContentView(rootLayout)
+
+                originalContainer = FrameLayout(activity)
+                rootLayout.addView(originalContainer)
+
+                playerView = TPStreamsPlayerView(activity)
+                originalContainer.addView(playerView)
+
+                playerView.player = TPStreamsPlayer.create(
+                    context = activity,
+                    assetId = "exit-suppress-test",
+                    accessToken = "dummy-token",
+                    shouldAutoPlay = false
+                )
+            }
+
+            instrumentation.waitForIdleSync()
+
+            scenario.onActivity { activity ->
+                val landscapeConfig = Configuration(activity.resources.configuration).apply {
+                    orientation = Configuration.ORIENTATION_LANDSCAPE
+                }
+                playerView.dispatchConfigurationChanged(landscapeConfig)
+            }
+
+            instrumentation.waitForIdleSync()
+
+            scenario.onActivity { activity ->
+                assertTrue("Should be in fullscreen after landscape config change", playerView.isInFullscreenMode())
+
+                // Simulate exit button tap while configuration is still landscape
+                val landscapeConfig = Configuration(activity.resources.configuration).apply {
+                    orientation = Configuration.ORIENTATION_LANDSCAPE
+                }
+                activity.resources.configuration.orientation = Configuration.ORIENTATION_LANDSCAPE
+                playerView.toggleFullscreen()
+                playerView.dispatchConfigurationChanged(landscapeConfig)
+            }
+
+            instrumentation.waitForIdleSync()
+
+            scenario.onActivity { activity ->
+                assertFalse(
+                    "Should stay inline when landscape config arrives right after exit",
+                    playerView.isInFullscreenMode()
+                )
+                assertEquals(originalContainer, playerView.parent)
+
+                // Rotating back to portrait clears suppression
+                val portraitConfig = Configuration(activity.resources.configuration).apply {
+                    orientation = Configuration.ORIENTATION_PORTRAIT
+                }
+                playerView.dispatchConfigurationChanged(portraitConfig)
+            }
+
+            instrumentation.waitForIdleSync()
+
+            scenario.onActivity { activity ->
+                val landscapeConfig = Configuration(activity.resources.configuration).apply {
+                    orientation = Configuration.ORIENTATION_LANDSCAPE
+                }
+                playerView.dispatchConfigurationChanged(landscapeConfig)
+            }
+
+            instrumentation.waitForIdleSync()
+
+            scenario.onActivity {
+                assertTrue(
+                    "Should re-enter fullscreen on landscape after returning to portrait",
+                    playerView.isInFullscreenMode()
+                )
+                playerView.player?.release()
+            }
+        }
+    }
+
+    @Test
+    fun configurationChangeToLandscape_doesNotEnterFullscreen_whenAutoFullscreenDisabled() {
+        val instrumentation = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+
+        ActivityScenario.launch(FullscreenTestActivity::class.java).use { scenario ->
+            lateinit var originalContainer: FrameLayout
+            lateinit var playerView: TPStreamsPlayerView
+
+            scenario.onActivity { activity ->
+                val rootLayout = FrameLayout(activity)
+                activity.setContentView(rootLayout)
+
+                originalContainer = FrameLayout(activity)
+                rootLayout.addView(originalContainer)
+
+                playerView = TPStreamsPlayerView(activity)
+                playerView.setAutoFullscreenOnRotateEnabled(false)
+                originalContainer.addView(playerView)
+            }
+
+            instrumentation.waitForIdleSync()
+
+            scenario.onActivity { activity ->
+                val landscapeConfig = Configuration(activity.resources.configuration).apply {
+                    orientation = Configuration.ORIENTATION_LANDSCAPE
+                }
+                playerView.dispatchConfigurationChanged(landscapeConfig)
+            }
+
+            instrumentation.waitForIdleSync()
+
+            scenario.onActivity {
+                assertFalse("Should remain inline when auto-fullscreen on rotate is disabled", playerView.isInFullscreenMode())
+                assertEquals(originalContainer, playerView.parent)
             }
         }
     }
