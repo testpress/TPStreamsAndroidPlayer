@@ -6,6 +6,7 @@ import androidx.media3.datasource.ByteArrayDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
+import java.io.IOException
 import java.net.URI
 
 /**
@@ -24,11 +25,12 @@ internal class ShieldedDashDataSourceFactory(
 ) : DataSource.Factory {
 
     private val mpdBytes = mpdXml.toByteArray(Charsets.UTF_8)
+    private val shieldedManifestUri = Uri.parse(shieldedManifestUrl)
 
     override fun createDataSource(): DataSource {
         return ShieldedDashDataSource(
             upstream = upstreamFactory.createDataSource(),
-            shieldedManifestUrl = shieldedManifestUrl,
+            shieldedManifestUri = shieldedManifestUri,
             mpdBytes = mpdBytes,
             session = session,
         )
@@ -77,7 +79,7 @@ internal class ShieldedDashDataSourceFactory(
 @UnstableApi
 private class ShieldedDashDataSource(
     private val upstream: DataSource,
-    private val shieldedManifestUrl: String,
+    private val shieldedManifestUri: Uri,
     private val mpdBytes: ByteArray,
     private val session: ManifestShieldSession,
 ) : DataSource {
@@ -91,14 +93,18 @@ private class ShieldedDashDataSource(
     }
 
     override fun open(dataSpec: DataSpec): Long {
-        if (dataSpec.uri.toString() == shieldedManifestUrl) {
+        if (dataSpec.uri == shieldedManifestUri) {
             activeDataSource = manifestDataSource
             return manifestDataSource.open(dataSpec)
         }
 
         val originalUrl = dataSpec.uri.toString()
-        val rewrittenUrl = ShieldedDashDataSourceFactory.rewriteSegmentUrl(originalUrl) { filename ->
-            session.hashSegmentFilename(filename)
+        val rewrittenUrl = try {
+            ShieldedDashDataSourceFactory.rewriteSegmentUrl(originalUrl) { filename ->
+                session.hashSegmentFilename(filename)
+            }
+        } catch (e: ManifestShieldException) {
+            throw IOException("Failed to hash Manifest Shield segment filename", e)
         }
         val resolvedSpec = if (rewrittenUrl != originalUrl) {
             dataSpec.buildUpon().setUri(Uri.parse(rewrittenUrl)).build()

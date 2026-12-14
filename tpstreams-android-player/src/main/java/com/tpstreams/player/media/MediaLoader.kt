@@ -25,6 +25,7 @@ import com.tpstreams.player.util.NetworkDiagnosticsManager
 import com.tpstreams.player.util.WidevineDrmSessionManagerProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -100,6 +101,12 @@ internal class MediaLoader(
                 onPlaybackError(failure.error, message)
             }
         }
+    }
+
+    /** Releases any active native Manifest Shield session. */
+    fun release() {
+        activeShieldSession?.close()
+        activeShieldSession = null
     }
 
     /** Rebuilds the current DRM media item after the host app supplies a fresh token. */
@@ -180,19 +187,35 @@ internal class MediaLoader(
                     )
                 }
                 is AssetRepository.ShieldedManifestResult.Success -> {
-                    activeShieldSession?.close()
-                    activeShieldSession = result.session
-
-                    val mediaSource = buildShieldedMediaSource(
-                        mediaItem = mediaItem,
-                        shieldedUrl = shieldedUrl,
-                        mpdXml = result.mpdXml,
-                        session = result.session,
-                    )
+                    val mediaSource = try {
+                        buildShieldedMediaSource(
+                            mediaItem = mediaItem,
+                            shieldedUrl = shieldedUrl,
+                            mpdXml = result.mpdXml,
+                            session = result.session,
+                        )
+                    } catch (e: Exception) {
+                        result.session.close()
+                        handleShieldLoadFailure(
+                            assetInfo = assetInfo,
+                            shieldedUrl = shieldedUrl,
+                            failure = AssetRepository.AssetFetchFailure(
+                                error = PlaybackError.UNSPECIFIED,
+                                exception = e,
+                                responseCode = null,
+                                requestUrl = shieldedUrl,
+                            ),
+                            mediaAccessToken = mediaAccessToken,
+                            resumePositionMs = resumePositionMs,
+                            resumePlayWhenReady = resumePlayWhenReady,
+                        )
+                        return@launch
+                    }
                     attachAndPreparePlayer(
                         assetInfo = assetInfo,
                         mediaItem = mediaItem,
                         mediaSource = mediaSource,
+                        shieldSession = result.session,
                         resumePositionMs = resumePositionMs,
                         resumePlayWhenReady = resumePlayWhenReady,
                     )
@@ -255,12 +278,17 @@ internal class MediaLoader(
 
     private fun attachAndPreparePlayer(
         assetInfo: AssetInfo,
-        mediaItem: androidx.media3.common.MediaItem,
+        mediaItem: MediaItem,
         mediaSource: MediaSource?,
+        shieldSession: ManifestShieldSession? = null,
         resumePositionMs: Long?,
         resumePlayWhenReady: Boolean?,
     ) {
-        playerScope.launch(Dispatchers.Main) {
+        val job = playerScope.launch(Dispatchers.Main) {
+            if (!isActive) {
+                shieldSession?.close()
+                return@launch
+            }
             isLiveStream = assetInfo.isLiveStream
             onLiveStreamStatusChanged(isLiveStream)
 
@@ -273,6 +301,13 @@ internal class MediaLoader(
                 exoPlayer.setMediaSource(mediaSource)
             } else {
                 exoPlayer.setMediaItem(mediaItem)
+            }
+
+            // Close the previous session only after ExoPlayer switches to the new MediaSource.
+            val previousSession = activeShieldSession
+            activeShieldSession = shieldSession
+            if (previousSession != null && previousSession !== shieldSession) {
+                previousSession.close()
             }
             if (resumePositionMs != null) {
                 exoPlayer.seekTo(resumePositionMs)
@@ -290,6 +325,11 @@ internal class MediaLoader(
                 }
             } else if (shouldPlayOnPrepared()) {
                 exoPlayer.play()
+            }
+        }
+        job.invokeOnCompletion { cause ->
+            if (cause != null && shieldSession != null && activeShieldSession !== shieldSession) {
+                shieldSession.close()
             }
         }
     }

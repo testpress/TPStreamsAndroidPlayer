@@ -971,6 +971,7 @@ class TPStreamsPlayer internal constructor(
         exoPlayer.clearMediaItems()
         exoPlayer.clearVideoSurface()
         exoPlayer.release()
+        mediaLoader.release()
         networkRecoveryHandler.stopMonitoring()
         // Clear decoder state — audio decoder info would otherwise persist forever
         decoderState = PlayerDecoderState()

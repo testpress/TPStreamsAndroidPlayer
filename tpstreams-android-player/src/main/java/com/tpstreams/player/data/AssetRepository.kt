@@ -99,6 +99,10 @@ object AssetRepository {
     ): ShieldedManifestResult {
         val session = try {
             ManifestShieldSession.create()
+        } catch (e: LinkageError) {
+            return ShieldedManifestResult.Failure(
+                AssetFetchFailure(PlaybackError.UNSPECIFIED, Exception(e), responseCode = null, requestUrl = "")
+            )
         } catch (e: Exception) {
             return ShieldedManifestResult.Failure(
                 AssetFetchFailure(e.toPlaybackError(), e, responseCode = null, requestUrl = "")
