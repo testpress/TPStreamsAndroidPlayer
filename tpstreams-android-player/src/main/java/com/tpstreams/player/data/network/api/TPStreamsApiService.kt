@@ -91,12 +91,8 @@ class TPStreamsApiService : BaseApiService() {
         val videoObj = json.getJSONObject("video")
         if (!videoObj.optString("status").equals("Completed", ignoreCase = true)) return null
 
-        val shieldedManifestUrl = videoObj.optNullableString("shielded_manifest_url")
-        val enableDrm = videoObj.optBoolean("enable_drm", false)
-        val mediaUrl = getVideoPlaybackUrl(videoObj, enableDrm).ifEmpty { shieldedManifestUrl.orEmpty() }
-        if (mediaUrl.isEmpty()) return null
-
-        return createVideoAssetInfo(videoObj, title, mediaUrl, enableDrm, shieldedManifestUrl)
+        val assetInfo = createVideoAssetInfo(videoObj, title)
+        return assetInfo.takeIf { it.mediaUrl.isNotEmpty() || it.shieldedManifestUrl != null }
     }
 
     private fun createLiveStreamAssetInfo(liveStreamObj: JSONObject, title: String): AssetInfo {
@@ -121,20 +117,13 @@ class TPStreamsApiService : BaseApiService() {
     }
 
     private fun parseVideoAssetInfo(json: JSONObject, title: String): AssetInfo {
-        val videoObj = json.getJSONObject("video")
+        return createVideoAssetInfo(json.getJSONObject("video"), title)
+    }
+
+    private fun createVideoAssetInfo(videoObj: JSONObject, title: String): AssetInfo {
         val shieldedManifestUrl = videoObj.optNullableString("shielded_manifest_url")
         val enableDrm = videoObj.optBoolean("enable_drm", false)
         val mediaUrl = getVideoPlaybackUrl(videoObj, enableDrm).ifEmpty { shieldedManifestUrl.orEmpty() }
-        return createVideoAssetInfo(videoObj, title, mediaUrl, enableDrm, shieldedManifestUrl)
-    }
-
-    private fun createVideoAssetInfo(
-        videoObj: JSONObject,
-        title: String,
-        mediaUrl: String,
-        enableDrm: Boolean,
-        shieldedManifestUrl: String?
-    ): AssetInfo {
         val isAes = videoObj.optString("content_protection_type").equals("aes", ignoreCase = true)
         return AssetInfo(
             mediaUrl = mediaUrl,
@@ -165,9 +154,9 @@ class TPStreamsApiService : BaseApiService() {
         }
 
         return if (enableDrm) {
-            videoObj.optString("dash_url")
+            videoObj.optNullableString("dash_url").orEmpty()
         } else {
-            videoObj.optString("playback_url")
+            videoObj.optNullableString("playback_url").orEmpty()
         }
     }
 

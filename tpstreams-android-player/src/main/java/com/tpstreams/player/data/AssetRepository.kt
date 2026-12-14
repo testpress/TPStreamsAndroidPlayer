@@ -8,6 +8,7 @@ import com.tpstreams.player.data.network.model.AssetInfo
 import com.tpstreams.player.shield.ManifestShieldSession
 import com.tpstreams.player.util.ServerDateHeaderInterceptor
 import com.tpstreams.player.util.toPlaybackErrorFromHttpStatus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -91,95 +92,54 @@ object AssetRepository {
         data class Failure(val failure: AssetFetchFailure) : ShieldedManifestResult()
     }
 
+    private class HttpError(val code: Int, val url: String) :
+        Exception("Request failed with HTTP status $code")
+
     internal fun fetchShieldedManifest(
         orgId: String,
         assetId: String,
         accessToken: String,
         shieldedManifestUrl: String,
     ): ShieldedManifestResult {
-        val session = try {
-            ManifestShieldSession.create()
-        } catch (e: LinkageError) {
-            return ShieldedManifestResult.Failure(
-                AssetFetchFailure(PlaybackError.UNSPECIFIED, Exception(e), responseCode = null, requestUrl = "")
-            )
-        } catch (e: Exception) {
-            return ShieldedManifestResult.Failure(
-                AssetFetchFailure(e.toPlaybackError(), e, responseCode = null, requestUrl = "")
-            )
-        }
-
-        val keyUrl = TPStreamsSDK.apiService.manifestKeyUrl(
-            orgId,
-            assetId,
-            session.clientPublicKey,
-            accessToken,
-        )
-        val keyRequest = Request.Builder().url(keyUrl).apply {
-            TPStreamsSDK.getAuthHeaders().forEach { (name, value) -> addHeader(name, value) }
-        }.build()
-
-        val sealedKeyBytes = fetchBytes(keyRequest, keyUrl) { failure ->
-            session.close()
-            return ShieldedManifestResult.Failure(failure)
-        }
-
-        val manifestRequest = Request.Builder().url(shieldedManifestUrl).build()
-        val encryptedManifestBytes = fetchBytes(manifestRequest, shieldedManifestUrl) { failure ->
-            session.close()
-            return ShieldedManifestResult.Failure(failure)
-        }
-
+        var session: ManifestShieldSession? = null
+        var currentUrl = ""
         return try {
-            val mpdXml = session.decryptManifest(sealedKeyBytes, encryptedManifestBytes, assetId)
+            session = ManifestShieldSession.create()
+            currentUrl = TPStreamsSDK.apiService.manifestKeyUrl(
+                orgId,
+                assetId,
+                session.clientPublicKey,
+                accessToken,
+            )
+            val sealedKey = fetchBytes(currentUrl, TPStreamsSDK.getAuthHeaders())
+
+            currentUrl = shieldedManifestUrl
+            val encryptedManifest = fetchBytes(shieldedManifestUrl)
+
+            val mpdXml = session.decryptManifest(sealedKey, encryptedManifest, assetId)
             ShieldedManifestResult.Success(session, mpdXml)
-        } catch (e: Exception) {
-            session.close()
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            session?.close()
+            val code = (t as? HttpError)?.code
+            val error = code?.toPlaybackErrorFromHttpStatus()
+                ?: (t as? Exception)?.toPlaybackError()
+                ?: PlaybackError.UNSPECIFIED
+            val exception = (t as? Exception) ?: Exception(t)
             ShieldedManifestResult.Failure(
-                AssetFetchFailure(
-                    error = e.toPlaybackError(),
-                    exception = e,
-                    responseCode = null,
-                    requestUrl = shieldedManifestUrl,
-                )
+                AssetFetchFailure(error, exception, code, (t as? HttpError)?.url ?: currentUrl)
             )
         }
     }
 
-    private inline fun fetchBytes(
-        request: Request,
-        url: String,
-        onFailure: (AssetFetchFailure) -> Nothing,
-    ): ByteArray {
-        val failure = try {
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    AssetFetchFailure(
-                        error = response.code.toPlaybackErrorFromHttpStatus(),
-                        exception = Exception("Request failed with HTTP status ${response.code}"),
-                        responseCode = response.code,
-                        requestUrl = url,
-                    )
-                } else {
-                    val bytes = response.body?.bytes()
-                    if (bytes != null) return bytes
-                    AssetFetchFailure(
-                        error = PlaybackError.UNSPECIFIED,
-                        exception = Exception("Empty response from server"),
-                        responseCode = null,
-                        requestUrl = url,
-                    )
-                }
-            }
-        } catch (e: Exception) {
-            AssetFetchFailure(
-                error = e.toPlaybackError(),
-                exception = e,
-                responseCode = null,
-                requestUrl = url,
-            )
+    private fun fetchBytes(url: String, headers: Map<String, String> = emptyMap()): ByteArray {
+        val request = Request.Builder().url(url).apply {
+            headers.forEach { (name, value) -> addHeader(name, value) }
+        }.build()
+        return client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw HttpError(response.code, url)
+            response.body?.bytes() ?: throw Exception("Empty response from server")
         }
-        onFailure(failure)
     }
 
     internal fun fetchAssetInfo(
