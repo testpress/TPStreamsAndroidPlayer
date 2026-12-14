@@ -5,6 +5,7 @@ import com.tpstreams.player.constants.PlaybackError
 import com.tpstreams.player.constants.getErrorMessage
 import com.tpstreams.player.constants.toPlaybackError
 import com.tpstreams.player.data.network.model.AssetInfo
+import com.tpstreams.player.shield.ManifestShieldSession
 import com.tpstreams.player.util.ServerDateHeaderInterceptor
 import com.tpstreams.player.util.toPlaybackErrorFromHttpStatus
 import kotlinx.coroutines.CoroutineScope
@@ -83,6 +84,98 @@ object AssetRepository {
                 handleException(e, url, callback)
             }
         }
+    }
+
+    internal sealed class ShieldedManifestResult {
+        data class Success(val session: ManifestShieldSession, val mpdXml: String) : ShieldedManifestResult()
+        data class Failure(val failure: AssetFetchFailure) : ShieldedManifestResult()
+    }
+
+    internal fun fetchShieldedManifest(
+        orgId: String,
+        assetId: String,
+        accessToken: String,
+        shieldedManifestUrl: String,
+    ): ShieldedManifestResult {
+        val session = try {
+            ManifestShieldSession.create()
+        } catch (e: Exception) {
+            return ShieldedManifestResult.Failure(
+                AssetFetchFailure(e.toPlaybackError(), e, responseCode = null, requestUrl = "")
+            )
+        }
+
+        val keyUrl = TPStreamsSDK.apiService.manifestKeyUrl(
+            orgId,
+            assetId,
+            session.clientPublicKey,
+            accessToken,
+        )
+        val keyRequest = Request.Builder().url(keyUrl).apply {
+            TPStreamsSDK.getAuthHeaders().forEach { (name, value) -> addHeader(name, value) }
+        }.build()
+
+        val sealedKeyBytes = fetchBytes(keyRequest, keyUrl) { failure ->
+            session.close()
+            return ShieldedManifestResult.Failure(failure)
+        }
+
+        val manifestRequest = Request.Builder().url(shieldedManifestUrl).build()
+        val encryptedManifestBytes = fetchBytes(manifestRequest, shieldedManifestUrl) { failure ->
+            session.close()
+            return ShieldedManifestResult.Failure(failure)
+        }
+
+        return try {
+            val mpdXml = session.decryptManifest(sealedKeyBytes, encryptedManifestBytes, assetId)
+            ShieldedManifestResult.Success(session, mpdXml)
+        } catch (e: Exception) {
+            session.close()
+            ShieldedManifestResult.Failure(
+                AssetFetchFailure(
+                    error = e.toPlaybackError(),
+                    exception = e,
+                    responseCode = null,
+                    requestUrl = shieldedManifestUrl,
+                )
+            )
+        }
+    }
+
+    private inline fun fetchBytes(
+        request: Request,
+        url: String,
+        onFailure: (AssetFetchFailure) -> Nothing,
+    ): ByteArray {
+        val failure = try {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    AssetFetchFailure(
+                        error = response.code.toPlaybackErrorFromHttpStatus(),
+                        exception = Exception("Request failed with HTTP status ${response.code}"),
+                        responseCode = response.code,
+                        requestUrl = url,
+                    )
+                } else {
+                    val bytes = response.body?.bytes()
+                    if (bytes != null) return bytes
+                    AssetFetchFailure(
+                        error = PlaybackError.UNSPECIFIED,
+                        exception = Exception("Empty response from server"),
+                        responseCode = null,
+                        requestUrl = url,
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            AssetFetchFailure(
+                error = e.toPlaybackError(),
+                exception = e,
+                responseCode = null,
+                requestUrl = url,
+            )
+        }
+        onFailure(failure)
     }
 
     internal fun fetchAssetInfo(

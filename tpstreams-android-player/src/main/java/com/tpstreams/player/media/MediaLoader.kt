@@ -4,17 +4,25 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import androidx.annotation.OptIn
+import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
 import com.tpstreams.player.TPStreamsSDK
 import com.tpstreams.player.constants.PlaybackError
 import com.tpstreams.player.data.AssetRepository
 import com.tpstreams.player.data.network.model.AssetInfo
+import com.tpstreams.player.download.DownloadController
 import com.tpstreams.player.download.DownloadPlaybackHandler
 import com.tpstreams.player.drm.DrmHandler
+import com.tpstreams.player.shield.ManifestShieldSession
+import com.tpstreams.player.shield.ShieldedDashDataSourceFactory
 import com.tpstreams.player.tracks.TextTrackManager
 import com.tpstreams.player.util.MediaItemUtils
 import com.tpstreams.player.util.NetworkDiagnosticsManager
+import com.tpstreams.player.util.WidevineDrmSessionManagerProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -55,6 +63,9 @@ internal class MediaLoader(
     var isLiveStream: Boolean = false
         private set
 
+    @Volatile
+    private var activeShieldSession: ManifestShieldSession? = null
+
     fun load() {
         CoroutineScope(Dispatchers.IO).launch {
             if (downloadPlaybackHandler.playFromDownload(assetId)) return@launch
@@ -68,24 +79,26 @@ internal class MediaLoader(
                 }
 
                 override fun onError(failure: AssetRepository.AssetFetchFailure) {
-                    val message = onAssetFetchError(failure)
-                    logDebug("fetchAndPrepare onError — error=${failure.error}, message=$message")
-                    if (failure.error == PlaybackError.NETWORK_CONNECTION_FAILED ||
-                        failure.error == PlaybackError.NETWORK_CONNECTION_TIMEOUT) {
-                        playerScope.launch {
-                            networkDiagnosticsManager.handleError(
-                                failure.error,
-                                cdnHostname = cdnHostname,
-                                mediaUrl = mediaUrl
-                            )
-                        }
-                    } else {
-                        playerScope.launch {
-                            onPlaybackError(failure.error, message)
-                        }
-                    }
+                    handleFetchFailure(failure)
                 }
             })
+        }
+    }
+
+    private fun handleFetchFailure(failure: AssetRepository.AssetFetchFailure) {
+        playerScope.launch(Dispatchers.Main) {
+            val message = onAssetFetchError(failure)
+            logDebug("fetchAndPrepare onError — error=${failure.error}, message=$message")
+            if (failure.error == PlaybackError.NETWORK_CONNECTION_FAILED ||
+                failure.error == PlaybackError.NETWORK_CONNECTION_TIMEOUT) {
+                networkDiagnosticsManager.handleError(
+                    failure.error,
+                    cdnHostname = cdnHostname,
+                    mediaUrl = mediaUrl
+                )
+            } else {
+                onPlaybackError(failure.error, message)
+            }
         }
     }
 
@@ -105,8 +118,9 @@ internal class MediaLoader(
         resumePlayWhenReady: Boolean? = null,
     ) {
         val orgId = TPStreamsSDK.requireOrgId()
+        val playbackUrl = assetInfo.shieldedManifestUrl ?: assetInfo.mediaUrl
         cdnHostname = try {
-            Uri.parse(assetInfo.mediaUrl).host?.takeIf { it.isNotBlank() }
+            Uri.parse(playbackUrl).host?.takeIf { it.isNotBlank() }
         } catch (_: Exception) { null }
         logDebug("CDN hostname extracted: $cdnHostname")
 
@@ -121,6 +135,131 @@ internal class MediaLoader(
         textTrackManager.updateSubtitleMetadata(result.subtitleMetadata)
         mediaUrl = result.mediaItem.localConfiguration?.uri?.toString()
 
+        val shieldedUrl = assetInfo.shieldedManifestUrl
+        if (shieldedUrl != null) {
+            prepareShieldedPlayback(
+                assetInfo = assetInfo,
+                orgId = orgId,
+                shieldedUrl = shieldedUrl,
+                mediaItem = result.mediaItem,
+                mediaAccessToken = mediaAccessToken,
+                resumePositionMs = resumePositionMs,
+                resumePlayWhenReady = resumePlayWhenReady,
+            )
+            return
+        }
+
+        attachAndPreparePlayer(
+            assetInfo = assetInfo,
+            mediaItem = result.mediaItem,
+            mediaSource = null,
+            resumePositionMs = resumePositionMs,
+            resumePlayWhenReady = resumePlayWhenReady,
+        )
+    }
+
+    private fun prepareShieldedPlayback(
+        assetInfo: AssetInfo,
+        orgId: String,
+        shieldedUrl: String,
+        mediaItem: MediaItem,
+        mediaAccessToken: String,
+        resumePositionMs: Long?,
+        resumePlayWhenReady: Boolean?,
+    ) {
+        playerScope.launch(Dispatchers.IO) {
+            when (val result = AssetRepository.fetchShieldedManifest(orgId, assetId, mediaAccessToken, shieldedUrl)) {
+                is AssetRepository.ShieldedManifestResult.Failure -> {
+                    handleShieldLoadFailure(
+                        assetInfo = assetInfo,
+                        shieldedUrl = shieldedUrl,
+                        failure = result.failure,
+                        mediaAccessToken = mediaAccessToken,
+                        resumePositionMs = resumePositionMs,
+                        resumePlayWhenReady = resumePlayWhenReady,
+                    )
+                }
+                is AssetRepository.ShieldedManifestResult.Success -> {
+                    activeShieldSession?.close()
+                    activeShieldSession = result.session
+
+                    val mediaSource = buildShieldedMediaSource(
+                        mediaItem = mediaItem,
+                        shieldedUrl = shieldedUrl,
+                        mpdXml = result.mpdXml,
+                        session = result.session,
+                    )
+                    attachAndPreparePlayer(
+                        assetInfo = assetInfo,
+                        mediaItem = mediaItem,
+                        mediaSource = mediaSource,
+                        resumePositionMs = resumePositionMs,
+                        resumePlayWhenReady = resumePlayWhenReady,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun handleShieldLoadFailure(
+        assetInfo: AssetInfo,
+        shieldedUrl: String,
+        failure: AssetRepository.AssetFetchFailure,
+        mediaAccessToken: String,
+        resumePositionMs: Long?,
+        resumePlayWhenReady: Boolean?,
+    ) {
+        val shouldFallbackToPlainDash =
+            !assetInfo.manifestShieldStatus.equals("manifest_only", ignoreCase = true) &&
+                assetInfo.mediaUrl.isNotBlank() &&
+                assetInfo.mediaUrl != shieldedUrl
+
+        if (shouldFallbackToPlainDash) {
+            logDebug("Manifest Shield failed (${failure.exception.message}); falling back to mediaUrl")
+            preparePlayer(
+                assetInfo.copy(shieldedManifestUrl = null),
+                mediaAccessToken,
+                resumePositionMs,
+                resumePlayWhenReady,
+            )
+        } else {
+            handleFetchFailure(failure)
+        }
+    }
+
+    private fun buildShieldedMediaSource(
+        mediaItem: MediaItem,
+        shieldedUrl: String,
+        mpdXml: String,
+        session: ManifestShieldSession,
+    ): MediaSource {
+        val cacheDataSourceFactory = CacheDataSource.Factory()
+            .setCache(DownloadController.downloadCache)
+            .setUpstreamDataSourceFactory(DownloadController.httpDataSourceFactory)
+            .setCacheWriteDataSinkFactory(null)
+
+        val shieldDataSourceFactory = ShieldedDashDataSourceFactory(
+            upstreamFactory = cacheDataSourceFactory,
+            shieldedManifestUrl = shieldedUrl,
+            mpdXml = mpdXml,
+            session = session,
+        )
+        val drmSessionManagerProvider = WidevineDrmSessionManagerProvider(
+            DownloadController.httpDataSourceFactory,
+        )
+        return DefaultMediaSourceFactory(context)
+            .setDataSourceFactory(shieldDataSourceFactory)
+            .setDrmSessionManagerProvider(drmSessionManagerProvider)
+            .createMediaSource(mediaItem)
+    }
+
+    private fun attachAndPreparePlayer(
+        assetInfo: AssetInfo,
+        mediaItem: androidx.media3.common.MediaItem,
+        mediaSource: MediaSource?,
+        resumePositionMs: Long?,
+        resumePlayWhenReady: Boolean?,
+    ) {
         playerScope.launch(Dispatchers.Main) {
             isLiveStream = assetInfo.isLiveStream
             onLiveStreamStatusChanged(isLiveStream)
@@ -129,8 +268,12 @@ internal class MediaLoader(
 
             val audioAttributes = downloadPlaybackHandler.buildAudioAttributes(assetInfo.enableDrm)
             exoPlayer.setAudioAttributes(audioAttributes, true)
-            logDebug("MediaItem SET - ${result.mediaItem.mediaId}")
-            exoPlayer.setMediaItem(result.mediaItem)
+            logDebug("MediaItem SET - ${mediaItem.mediaId}")
+            if (mediaSource != null) {
+                exoPlayer.setMediaSource(mediaSource)
+            } else {
+                exoPlayer.setMediaItem(mediaItem)
+            }
             if (resumePositionMs != null) {
                 exoPlayer.seekTo(resumePositionMs)
                 exoPlayer.playWhenReady = resumePlayWhenReady == true

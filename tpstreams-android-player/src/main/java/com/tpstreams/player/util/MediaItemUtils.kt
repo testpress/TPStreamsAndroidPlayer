@@ -63,7 +63,12 @@ object MediaItemUtils {
             }
         }
 
-        val playbackUri = buildPlaybackUri(assetInfo.mediaUrl, assetInfo.isAes, accessToken)
+        val playbackUrl = assetInfo.shieldedManifestUrl ?: assetInfo.mediaUrl
+        val playbackUri = buildPlaybackUri(
+            playbackUrl,
+            assetInfo.isAes && assetInfo.shieldedManifestUrl == null,
+            accessToken,
+        )
 
         val metadata = MediaMetadata.Builder()
             .setTitle(title)
@@ -74,6 +79,10 @@ object MediaItemUtils {
             .setUri(playbackUri)
             .setMediaId(assetId)
             .setMediaMetadata(metadata)
+
+        if (assetInfo.shieldedManifestUrl != null) {
+            builder.setMimeType(MimeTypes.APPLICATION_MPD)
+        }
 
         val drmLicenseUrl: String?
         if (assetInfo.enableDrm) {

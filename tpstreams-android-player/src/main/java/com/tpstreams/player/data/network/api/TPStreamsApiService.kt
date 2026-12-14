@@ -4,6 +4,7 @@ import com.tpstreams.player.constants.LiveStreamEndedException
 import com.tpstreams.player.constants.LiveStreamNotStartedException
 import com.tpstreams.player.data.network.model.AssetInfo
 import org.json.JSONObject
+import java.net.URLEncoder
 import java.util.Locale
 
 class TPStreamsApiService : BaseApiService() {
@@ -32,6 +33,21 @@ class TPStreamsApiService : BaseApiService() {
             }
         }
         return url
+    }
+
+    override fun manifestKeyUrl(
+        orgId: String,
+        assetId: String,
+        clientPublicKey: String,
+        accessToken: String
+    ): String {
+        val encodedKey = URLEncoder.encode(clientPublicKey, "UTF-8")
+        val baseUrl = "$BASE_URL/api/v1/$orgId/assets/$assetId/manifest_key/?client_public_key=$encodedKey"
+        return if (accessToken.isNotBlank()) {
+            "$baseUrl&access_token=${URLEncoder.encode(accessToken, "UTF-8")}"
+        } else {
+            baseUrl
+        }
     }
 
     override fun parseAsset(json: JSONObject): AssetInfo {
@@ -75,21 +91,12 @@ class TPStreamsApiService : BaseApiService() {
         val videoObj = json.getJSONObject("video")
         if (!videoObj.optString("status").equals("Completed", ignoreCase = true)) return null
 
+        val shieldedManifestUrl = videoObj.optNullableString("shielded_manifest_url")
         val enableDrm = videoObj.optBoolean("enable_drm", false)
-        val mediaUrl = getVideoPlaybackUrl(videoObj, enableDrm)
+        val mediaUrl = getVideoPlaybackUrl(videoObj, enableDrm).ifEmpty { shieldedManifestUrl.orEmpty() }
         if (mediaUrl.isEmpty()) return null
 
-        val isAes = videoObj.optString("content_protection_type").equals("aes", ignoreCase = true)
-        return AssetInfo(
-            mediaUrl = mediaUrl,
-            enableDrm = enableDrm,
-            thumbnailUrl = getThumbnail(videoObj),
-            videoObj = videoObj,
-            isLiveStream = false,
-            durationSeconds = videoObj.optDouble("duration", 0.0),
-            title = title,
-            isAes = isAes
-        )
+        return createVideoAssetInfo(videoObj, title, mediaUrl, enableDrm, shieldedManifestUrl)
     }
 
     private fun createLiveStreamAssetInfo(liveStreamObj: JSONObject, title: String): AssetInfo {
@@ -115,17 +122,31 @@ class TPStreamsApiService : BaseApiService() {
 
     private fun parseVideoAssetInfo(json: JSONObject, title: String): AssetInfo {
         val videoObj = json.getJSONObject("video")
+        val shieldedManifestUrl = videoObj.optNullableString("shielded_manifest_url")
         val enableDrm = videoObj.optBoolean("enable_drm", false)
+        val mediaUrl = getVideoPlaybackUrl(videoObj, enableDrm).ifEmpty { shieldedManifestUrl.orEmpty() }
+        return createVideoAssetInfo(videoObj, title, mediaUrl, enableDrm, shieldedManifestUrl)
+    }
+
+    private fun createVideoAssetInfo(
+        videoObj: JSONObject,
+        title: String,
+        mediaUrl: String,
+        enableDrm: Boolean,
+        shieldedManifestUrl: String?
+    ): AssetInfo {
         val isAes = videoObj.optString("content_protection_type").equals("aes", ignoreCase = true)
         return AssetInfo(
-            mediaUrl = getVideoPlaybackUrl(videoObj, enableDrm),
+            mediaUrl = mediaUrl,
             enableDrm = enableDrm,
             thumbnailUrl = getThumbnail(videoObj),
             videoObj = videoObj,
             isLiveStream = false,
             durationSeconds = videoObj.optDouble("duration", 0.0),
             title = title,
-            isAes = isAes
+            isAes = isAes,
+            shieldedManifestUrl = shieldedManifestUrl,
+            manifestShieldStatus = videoObj.optNullableString("manifest_shield_status")
         )
     }
 
@@ -148,6 +169,11 @@ class TPStreamsApiService : BaseApiService() {
         } else {
             videoObj.optString("playback_url")
         }
+    }
+
+    private fun JSONObject.optNullableString(key: String): String? {
+        if (!has(key) || isNull(key)) return null
+        return optString(key).takeIf { it.isNotBlank() }
     }
 
     private fun getThumbnail(videoObj: JSONObject): String {

@@ -14,6 +14,8 @@ import org.json.JSONObject
  * @property isLiveStream Whether this asset is an active live stream (not recorded)
  * @property durationSeconds Duration of the video in seconds
  * @property isAes Whether the stream uses AES content protection
+ * @property shieldedManifestUrl URL to the encrypted Manifest Shield binary, if available
+ * @property manifestShieldStatus Backend status for Manifest Shield (e.g., "manifest_only", "shielded_with_plain_mpd")
  */
 data class AssetInfo(
     val title: String,
@@ -23,5 +25,7 @@ data class AssetInfo(
     val videoObj: JSONObject?,
     val isLiveStream: Boolean = false,
     val durationSeconds: Double = 0.0,
-    val isAes: Boolean = false
+    val isAes: Boolean = false,
+    val shieldedManifestUrl: String? = null,
+    val manifestShieldStatus: String? = null
 )
