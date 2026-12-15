@@ -16,7 +16,7 @@ import com.tpstreams.player.data.AssetRepository
 import com.tpstreams.player.data.network.model.AssetInfo
 import com.tpstreams.player.download.DownloadController
 import com.tpstreams.player.download.DownloadPlaybackHandler
-import com.tpstreams.player.download.DownloadShieldRegistry
+import com.tpstreams.player.download.ManifestShieldDownloadRegistry
 import com.tpstreams.player.drm.DrmHandler
 import com.tpstreams.player.shield.ManifestShieldDashDataSourceFactory
 import com.tpstreams.player.shield.ManifestShieldException
@@ -111,7 +111,7 @@ internal class MediaLoader(
         }
     }
 
-    /** Copies the active Manifest Shield session into [DownloadShieldRegistry] so in-player downloads work. */
+    /** Copies the active Manifest Shield session into [ManifestShieldDownloadRegistry] so in-player downloads work. */
     fun prepareManifestShieldForDownload(appContext: Context) {
         val session = activeShieldedManifestSession ?: return
         val mpdXml = activeShieldMpdXml ?: return
@@ -120,7 +120,7 @@ internal class MediaLoader(
         try {
             seed = session.exportSegmentSeed()
             val downloadSession = ShieldedManifestSession.fromSeed(seed)
-            DownloadShieldRegistry.register(assetId, shieldedUrl, mpdXml, downloadSession)
+            ManifestShieldDownloadRegistry.register(assetId, shieldedUrl, mpdXml, downloadSession)
         } catch (e: ManifestShieldException) {
             logDebug("Failed to prepare Manifest Shield session for download: ${e.message}")
         } catch (e: LinkageError) {

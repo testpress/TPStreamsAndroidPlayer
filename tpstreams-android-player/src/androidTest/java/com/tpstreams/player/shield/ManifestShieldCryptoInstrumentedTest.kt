@@ -5,7 +5,7 @@ import android.util.Base64
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.tpstreams.player.data.network.api.TPStreamsApiService
-import com.tpstreams.player.download.ShieldDownloadKeyStore
+import com.tpstreams.player.download.ManifestShieldDownloadKeyStore
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -177,16 +177,16 @@ class ManifestShieldCryptoInstrumentedTest {
         val mpdXml = "<MPD/>"
         val seed = ByteArray(32) { it.toByte() }
 
-        ShieldDownloadKeyStore.delete(context, assetId)
-        ShieldDownloadKeyStore.save(context, assetId, manifestUrl, mpdXml, seed)
+        ManifestShieldDownloadKeyStore.delete(context, assetId)
+        ManifestShieldDownloadKeyStore.save(context, assetId, manifestUrl, mpdXml, seed)
 
-        val loaded = ShieldDownloadKeyStore.loadSavedEntries(context).firstOrNull { it.assetId == assetId }
+        val loaded = ManifestShieldDownloadKeyStore.loadSavedEntries(context).firstOrNull { it.assetId == assetId }
         assertEquals(assetId, loaded?.assetId)
         assertEquals(mpdXml, loaded?.mpdXml)
         assertEquals(manifestUrl, loaded?.shieldedManifestUrl)
 
-        ShieldDownloadKeyStore.delete(context, assetId)
-        assertNull(ShieldDownloadKeyStore.loadSavedEntries(context).firstOrNull { it.assetId == assetId })
+        ManifestShieldDownloadKeyStore.delete(context, assetId)
+        assertNull(ManifestShieldDownloadKeyStore.loadSavedEntries(context).firstOrNull { it.assetId == assetId })
     }
 
     private fun hkdfSha256(ikm: ByteArray, info: ByteArray): ByteArray {

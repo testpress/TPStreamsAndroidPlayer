@@ -6,7 +6,7 @@ import android.util.Log
 import com.tpstreams.player.shield.ShieldedManifestSession
 import java.util.concurrent.ConcurrentHashMap
 
-internal data class ShieldDownloadEntry(
+internal data class ManifestShieldDownloadEntry(
     val assetId: String,
     val shieldedManifestUri: Uri,
     val baseUrl: String,
@@ -16,11 +16,11 @@ internal data class ShieldDownloadEntry(
 
 /**
  * Tracks active Manifest Shield download sessions in memory and lazily restores them from
- * [ShieldDownloadKeyStore] if the app process restarts before a download completes.
+ * [ManifestShieldDownloadKeyStore] if the app process restarts before a download completes.
  */
-internal object DownloadShieldRegistry {
-    private const val TAG = "DownloadShieldRegistry"
-    private val entries = ConcurrentHashMap<String, ShieldDownloadEntry>()
+internal object ManifestShieldDownloadRegistry {
+    private const val TAG = "ManifestShieldDownloadRegistry"
+    private val entries = ConcurrentHashMap<String, ManifestShieldDownloadEntry>()
 
     fun register(
         assetId: String,
@@ -30,7 +30,7 @@ internal object DownloadShieldRegistry {
     ) {
         val previous = entries.put(
             assetId,
-            ShieldDownloadEntry(
+            ManifestShieldDownloadEntry(
                 assetId = assetId,
                 shieldedManifestUri = Uri.parse(shieldedManifestUrl),
                 baseUrl = extractBaseUrl(shieldedManifestUrl),
@@ -47,7 +47,7 @@ internal object DownloadShieldRegistry {
         val entry = entries[assetId] ?: return
         val seed = entry.session.exportSegmentSeed()
         try {
-            ShieldDownloadKeyStore.save(
+            ManifestShieldDownloadKeyStore.save(
                 context,
                 entry.assetId,
                 entry.shieldedManifestUri.toString(),
@@ -55,7 +55,7 @@ internal object DownloadShieldRegistry {
                 seed,
             )
             if (!entries.containsKey(assetId)) {
-                ShieldDownloadKeyStore.delete(context, assetId)
+                ManifestShieldDownloadKeyStore.delete(context, assetId)
             }
         } finally {
             seed.fill(0)
@@ -71,15 +71,15 @@ internal object DownloadShieldRegistry {
         shouldRestore: (assetId: String) -> Boolean = { true },
     ) {
         val appContext = context.applicationContext
-        for (restored in ShieldDownloadKeyStore.loadSavedEntries(appContext)) {
+        for (restored in ManifestShieldDownloadKeyStore.loadSavedEntries(appContext)) {
             try {
                 if (!shouldRestore(restored.assetId)) {
-                    ShieldDownloadKeyStore.delete(appContext, restored.assetId)
+                    ManifestShieldDownloadKeyStore.delete(appContext, restored.assetId)
                     continue
                 }
                 if (entries.containsKey(restored.assetId)) continue
                 val session = ShieldedManifestSession.fromSeed(restored.segmentSeed)
-                val entry = ShieldDownloadEntry(
+                val entry = ManifestShieldDownloadEntry(
                     assetId = restored.assetId,
                     shieldedManifestUri = Uri.parse(restored.shieldedManifestUrl),
                     baseUrl = extractBaseUrl(restored.shieldedManifestUrl),
@@ -99,7 +99,7 @@ internal object DownloadShieldRegistry {
         }
     }
 
-    fun findForUri(uri: Uri): ShieldDownloadEntry? {
+    fun findForUri(uri: Uri): ManifestShieldDownloadEntry? {
         val urlString = uri.toString()
         return entries.values.firstOrNull { entry ->
             uri == entry.shieldedManifestUri ||
@@ -109,7 +109,7 @@ internal object DownloadShieldRegistry {
 
     fun remove(context: Context, assetId: String) {
         entries.remove(assetId)?.session?.close()
-        ShieldDownloadKeyStore.delete(context, assetId)
+        ManifestShieldDownloadKeyStore.delete(context, assetId)
     }
 
     fun releaseInMemory() {

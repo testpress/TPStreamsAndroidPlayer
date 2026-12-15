@@ -1,6 +1,6 @@
 package com.tpstreams.player.shield
 
-import com.tpstreams.player.download.DownloadShieldRegistry
+import com.tpstreams.player.download.ManifestShieldDownloadRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -36,11 +36,11 @@ class ManifestShieldCryptoTest {
     fun `extractBaseUrl preserves directory path without manifest filename or query`() {
         assertEquals(
             "https://cdn.example/transcoded/asset/",
-            DownloadShieldRegistry.extractBaseUrl("https://cdn.example/transcoded/asset/manifest.bin?v=1")
+            ManifestShieldDownloadRegistry.extractBaseUrl("https://cdn.example/transcoded/asset/manifest.bin?v=1")
         )
         assertEquals(
             "",
-            DownloadShieldRegistry.extractBaseUrl("https://cdn.example/manifest.bin")
+            ManifestShieldDownloadRegistry.extractBaseUrl("https://cdn.example/manifest.bin")
         )
     }
 }
