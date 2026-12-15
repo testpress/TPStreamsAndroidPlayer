@@ -1,7 +1,6 @@
 package com.tpstreams.player.download
 
 import android.content.Context
-import android.net.Uri
 import android.os.Build
 import android.security.KeyPairGeneratorSpec
 import android.security.keystore.KeyGenParameterSpec
@@ -63,33 +62,29 @@ internal object ShieldDownloadKeyStore {
 
             prefs(context).edit()
                 .putString(assetId, Base64.encodeToString(encrypted, Base64.NO_WRAP))
-                .apply()
+                .commit()
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to persist shielded download state for $assetId", e)
+            Log.e(
+                TAG,
+                "Failed to persist shielded download state for $assetId; download will continue in memory but cannot resume across process restarts",
+                e,
+            )
         }
     }
 
     @Synchronized
-    fun findByUri(context: Context, uri: Uri): RestoredEntry? {
-        val urlString = uri.toString()
-        val allEntries = prefs(context).all
-        for ((assetId, value) in allEntries) {
+    fun loadSavedEntries(context: Context): List<RestoredEntry> {
+        val result = mutableListOf<RestoredEntry>()
+        for ((assetId, value) in prefs(context).all) {
             if (assetId == PREF_WRAPPED_AES_KEY || value !is String) continue
-            val entry = decryptEntry(context.applicationContext, assetId, value) ?: continue
-            val baseUrl = DownloadShieldRegistry.extractBaseUrl(entry.shieldedManifestUrl)
-            if (uri == Uri.parse(entry.shieldedManifestUrl) ||
-                (baseUrl.isNotEmpty() && urlString.startsWith(baseUrl))
-            ) {
-                return entry
-            }
-            entry.segmentSeed.fill(0)
+            decryptEntry(context.applicationContext, assetId, value)?.let { result.add(it) }
         }
-        return null
+        return result
     }
 
     @Synchronized
     fun delete(context: Context, assetId: String) {
-        prefs(context).edit().remove(assetId).apply()
+        prefs(context).edit().remove(assetId).commit()
     }
 
     private fun decryptEntry(context: Context, assetId: String, encoded: String): RestoredEntry? {

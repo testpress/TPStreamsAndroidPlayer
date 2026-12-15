@@ -48,7 +48,9 @@ import androidx.media3.exoplayer.offline.DefaultDownloadIndex
 import androidx.annotation.VisibleForTesting
 import com.tpstreams.player.TPStreamsPlayer
 import com.tpstreams.player.TPStreamsSDK
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 
@@ -84,8 +86,7 @@ object DownloadController {
     @Synchronized
     internal fun resetForTesting() {
         if (::downloadManager.isInitialized) {
-            DownloadShieldRegistry.releaseInMemory()
-        downloadManager.release()
+            downloadManager.release()
         }
         if (::downloadCache.isInitialized) {
             downloadCache.release()
@@ -95,6 +96,7 @@ object DownloadController {
         }
         downloadExecutor?.shutdownNow()
         downloadExecutor = null
+        DownloadShieldRegistry.releaseInMemory()
         isInitialized = false
     }
 
@@ -221,6 +223,8 @@ object DownloadController {
             DOWNLOAD_NOTIFICATION_CHANNEL_ID
         )
 
+        DownloadShieldRegistry.restorePersistedSessions(appContext)
+
         downloadHttpDataSourceFactory = createShieldedDownloadDataSourceFactory(appContext, httpDataSourceFactory)
 
         downloadExecutor = Executors.newFixedThreadPool(6)
@@ -260,7 +264,6 @@ object DownloadController {
                     }
 
                     Download.STATE_FAILED -> {
-                        DownloadShieldRegistry.remove(appContext, download.request.id)
                         Log.e(TAG, "Download failed notification sent for: ${download.request.id}, Error: ${finalException?.message}")
                         notificationHelper.buildDownloadFailedNotification(
                             appContext,
@@ -424,7 +427,7 @@ object DownloadController {
         }
 
         override fun open(dataSpec: DataSpec): Long {
-            val entry = DownloadShieldRegistry.findForUri(appContext, dataSpec.uri)
+            val entry = DownloadShieldRegistry.findForUri(dataSpec.uri)
             if (entry != null) {
                 if (dataSpec.uri == entry.shieldedManifestUri) {
                     val mpdSource = ByteArrayDataSource(entry.mpdXml.toByteArray(Charsets.UTF_8))
@@ -508,19 +511,20 @@ object DownloadController {
                     // findDrmFormat() must not be called in that case.
                     if (isMediaItemContainsDrm(mediaItem)) {
                         if (!tracksInfoAvailable) {
+                            DownloadShieldRegistry.removeInMemory(mediaItem.mediaId)
                             Log.e(TAG, "DRM download failed: track info unavailable for ${mediaItem.mediaId}")
                         } else {
                             val drmRequest = mediaItem.localConfiguration?.drmConfiguration?.let { drmConfig ->
                                 handleDrmDownload(context, drmConfig, helper, request, offlineLicenseExpireTime)
                             }
                             if (drmRequest != null) {
-                                TPSDownloadService.sendDownload(context, drmRequest, true)
-                                Log.d(TAG, "DRM download started for: ${mediaItem.mediaId}, resolution: $resolution")
+                                enqueueDownload(context, mediaItem.mediaId, drmRequest, "DRM download started for: ${mediaItem.mediaId}, resolution: $resolution")
+                            } else {
+                                DownloadShieldRegistry.removeInMemory(mediaItem.mediaId)
                             }
                         }
                     } else {
-                        TPSDownloadService.sendDownload(context, request, true)
-                        Log.d(TAG, "Download started for: ${mediaItem.mediaId}, resolution: $resolution")
+                        enqueueDownload(context, mediaItem.mediaId, request, "Download started for: ${mediaItem.mediaId}, resolution: $resolution")
                     }
                 } finally {
                     helper.release()
@@ -529,12 +533,27 @@ object DownloadController {
             
             override fun onPrepareError(helper: DownloadHelper, e: IOException) {
                 try {
+                    DownloadShieldRegistry.removeInMemory(mediaItem.mediaId)
                     Log.e(TAG, "Error preparing download: ${e.message}", e)
                 } finally {
                     helper.release()
                 }
             }
         })
+    }
+
+    private fun enqueueDownload(
+        context: Context,
+        assetId: String,
+        downloadRequest: DownloadRequest,
+        logMessage: String,
+    ) {
+        val appContext = context.applicationContext
+        CoroutineScope(Dispatchers.IO).launch {
+            DownloadShieldRegistry.persist(appContext, assetId)
+            TPSDownloadService.sendDownload(appContext, downloadRequest, true)
+            Log.d(TAG, logMessage)
+        }
     }
 
     private fun buildTrackSelectionParameters(resolution: String): TrackSelectionParameters {
@@ -945,10 +964,10 @@ object DownloadController {
     fun releaseResources() {
         if (!isInitialized) return
         
-        DownloadShieldRegistry.releaseInMemory()
         downloadManager.release()
         downloadCache.release()
         downloadExecutor?.shutdownNow()
+        DownloadShieldRegistry.releaseInMemory()
         isInitialized = false
         Log.d(TAG, "Download resources released")
     }

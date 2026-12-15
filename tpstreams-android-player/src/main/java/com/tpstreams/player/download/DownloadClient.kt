@@ -25,6 +25,7 @@ import com.tpstreams.player.util.DownloadUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @UnstableApi
 class DownloadClient private constructor(private val context: Context) {
@@ -192,6 +193,7 @@ class DownloadClient private constructor(private val context: Context) {
         } else if (context is androidx.fragment.app.FragmentActivity) {
             showDownloadOptions(context, assetInfo, assetInfo.title, orgId, assetId, accessToken, metadata, offlineLicenseExpireTime)
         } else {
+            DownloadShieldRegistry.removeInMemory(assetId)
             Log.e(TAG, "Resolution is required for non-activity contexts")
         }
     }
@@ -209,17 +211,18 @@ class DownloadClient private constructor(private val context: Context) {
         CoroutineScope(Dispatchers.IO).launch {
             when (val result = AssetRepository.fetchShieldedManifest(orgId, assetId, accessToken, shieldedUrl)) {
                 is AssetRepository.ShieldedManifestResult.Success -> {
-                    DownloadShieldRegistry.register(context, assetId, shieldedUrl, result.mpdXml, result.session)
-                    CoroutineScope(Dispatchers.Main).launch {
+                    DownloadShieldRegistry.register(assetId, shieldedUrl, result.mpdXml, result.session)
+                    withContext(Dispatchers.Main) {
                         proceedWithDownload(assetInfo, orgId, assetId, accessToken, resolution, metadata, offlineLicenseExpireTime)
                     }
                 }
                 is AssetRepository.ShieldedManifestResult.Failure -> {
+                    // Match playback rollout policy: fall back to plain DASH unless the asset requires manifest_only.
                     val shouldFallbackToPlainDash =
                         !assetInfo.manifestShieldStatus.equals("manifest_only", ignoreCase = true) &&
                             assetInfo.mediaUrl.isNotBlank() &&
                             assetInfo.mediaUrl != shieldedUrl
-                    CoroutineScope(Dispatchers.Main).launch {
+                    withContext(Dispatchers.Main) {
                         if (shouldFallbackToPlainDash) {
                             proceedWithDownload(
                                 assetInfo.copy(shieldedManifestUrl = null),
@@ -256,9 +259,13 @@ class DownloadClient private constructor(private val context: Context) {
         bottomSheet.setDuration((assetInfo.durationSeconds * 1000).toLong())
         
         DownloadController.getAvailableResolutions(context, mediaItem) { resolutions, bitrates ->
-            if (activity.isFinishing || activity.isDestroyed) return@getAvailableResolutions
+            if (activity.isFinishing || activity.isDestroyed) {
+                DownloadShieldRegistry.removeInMemory(assetId)
+                return@getAvailableResolutions
+            }
 
             if (resolutions.isEmpty()) {
+                DownloadShieldRegistry.removeInMemory(assetId)
                 val failedItem = DownloadItem(assetId, title, null, 0, 0, 0f, Download.STATE_FAILED, metadata ?: emptyMap())
                 listeners.toList().forEach { it.onDownloadFailed(failedItem, Exception("No download qualities available for this asset")) }
                 return@getAvailableResolutions
@@ -296,6 +303,7 @@ class DownloadClient private constructor(private val context: Context) {
 
     internal fun startDownload(mediaItem: MediaItem, resolution: String, metadata: Map<String, String>, totalSize: Long = 0, offlineLicenseExpireTime: Long = DownloadConstants.FIFTEEN_DAYS_IN_SECONDS) {
         if (!hasEnoughStorage(totalSize)) {
+            DownloadShieldRegistry.removeInMemory(mediaItem.mediaId)
             val title = mediaItem.mediaMetadata.title?.toString() ?: "Unknown Title"
             val failedItem = DownloadItem(mediaItem.mediaId, title, null, totalSize, 0, 0f, Download.STATE_FAILED, metadata)
             listeners.toList().forEach { it.onDownloadFailed(failedItem, Exception("Insufficient storage space")) }

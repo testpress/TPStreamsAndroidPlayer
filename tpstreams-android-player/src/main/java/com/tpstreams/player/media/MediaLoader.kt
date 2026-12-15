@@ -110,15 +110,15 @@ internal class MediaLoader(
         }
     }
 
-    /** Copies the active shield session into [DownloadShieldRegistry] so in-player downloads work. */
-    fun registerActiveShieldForDownload(appContext: Context) {
+    /** Copies the active Manifest Shield session into [DownloadShieldRegistry] so in-player downloads work. */
+    fun prepareManifestShieldForDownload(appContext: Context) {
         val session = activeShieldedManifestSession ?: return
         val mpdXml = activeShieldMpdXml ?: return
         val shieldedUrl = activeShieldUrl ?: return
         val seed = session.exportSegmentSeed()
         try {
             val downloadSession = ShieldedManifestSession.fromSeed(seed)
-            DownloadShieldRegistry.register(appContext.applicationContext, assetId, shieldedUrl, mpdXml, downloadSession)
+            DownloadShieldRegistry.register(assetId, shieldedUrl, mpdXml, downloadSession)
         } finally {
             seed.fill(0)
         }

@@ -23,7 +23,6 @@ internal object DownloadShieldRegistry {
     private val entries = ConcurrentHashMap<String, ShieldDownloadEntry>()
 
     fun register(
-        context: Context,
         assetId: String,
         shieldedManifestUrl: String,
         mpdXml: String,
@@ -42,47 +41,59 @@ internal object DownloadShieldRegistry {
         if (previous != null && previous.session !== session) {
             previous.session.close()
         }
+    }
 
-        val seed = session.exportSegmentSeed()
+    fun persist(context: Context, assetId: String) {
+        val entry = entries[assetId] ?: return
+        val seed = entry.session.exportSegmentSeed()
         try {
-            ShieldDownloadKeyStore.save(context, assetId, shieldedManifestUrl, mpdXml, seed)
+            ShieldDownloadKeyStore.save(
+                context,
+                entry.assetId,
+                entry.shieldedManifestUri.toString(),
+                entry.mpdXml,
+                seed,
+            )
         } finally {
             seed.fill(0)
         }
     }
 
-    fun findForUri(context: Context, uri: Uri): ShieldDownloadEntry? {
+    fun removeInMemory(assetId: String) {
+        entries.remove(assetId)?.session?.close()
+    }
+
+    fun restorePersistedSessions(context: Context) {
+        val appContext = context.applicationContext
+        for (restored in ShieldDownloadKeyStore.loadSavedEntries(appContext)) {
+            try {
+                if (entries.containsKey(restored.assetId)) continue
+                val session = ShieldedManifestSession.fromSeed(restored.segmentSeed)
+                val entry = ShieldDownloadEntry(
+                    assetId = restored.assetId,
+                    shieldedManifestUri = Uri.parse(restored.shieldedManifestUrl),
+                    baseUrl = extractBaseUrl(restored.shieldedManifestUrl),
+                    mpdXml = restored.mpdXml,
+                    session = session,
+                )
+                if (entries.putIfAbsent(restored.assetId, entry) != null) {
+                    session.close()
+                }
+            } catch (e: LinkageError) {
+                Log.e(TAG, "Failed to load native library when restoring shield session", e)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to restore shield session for ${restored.assetId}", e)
+            } finally {
+                restored.segmentSeed.fill(0)
+            }
+        }
+    }
+
+    fun findForUri(uri: Uri): ShieldDownloadEntry? {
         val urlString = uri.toString()
-        entries.values.firstOrNull { entry ->
+        return entries.values.firstOrNull { entry ->
             uri == entry.shieldedManifestUri ||
                 (entry.baseUrl.isNotEmpty() && urlString.startsWith(entry.baseUrl))
-        }?.let { return it }
-
-        val restored = ShieldDownloadKeyStore.findByUri(context, uri) ?: return null
-        return try {
-            val session = ShieldedManifestSession.fromSeed(restored.segmentSeed)
-            val entry = ShieldDownloadEntry(
-                assetId = restored.assetId,
-                shieldedManifestUri = Uri.parse(restored.shieldedManifestUrl),
-                baseUrl = extractBaseUrl(restored.shieldedManifestUrl),
-                mpdXml = restored.mpdXml,
-                session = session,
-            )
-            val existing = entries.putIfAbsent(restored.assetId, entry)
-            if (existing != null) {
-                session.close()
-                existing
-            } else {
-                entry
-            }
-        } catch (e: LinkageError) {
-            Log.e(TAG, "Failed to load native library when restoring shield session", e)
-            null
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to restore shield session for ${restored.assetId}", e)
-            null
-        } finally {
-            restored.segmentSeed.fill(0)
         }
     }
 

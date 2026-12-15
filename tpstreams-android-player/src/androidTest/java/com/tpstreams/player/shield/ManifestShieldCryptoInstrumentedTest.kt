@@ -180,18 +180,13 @@ class ManifestShieldCryptoInstrumentedTest {
         ShieldDownloadKeyStore.delete(context, assetId)
         ShieldDownloadKeyStore.save(context, assetId, manifestUrl, mpdXml, seed)
 
-        val byManifest = ShieldDownloadKeyStore.findByUri(context, Uri.parse(manifestUrl))
-        assertEquals(assetId, byManifest?.assetId)
-        assertEquals(mpdXml, byManifest?.mpdXml)
-
-        val bySegment = ShieldDownloadKeyStore.findByUri(
-            context,
-            Uri.parse("https://cdn.example/transcoded/$assetId/720p/seg_1.mp4"),
-        )
-        assertEquals(assetId, bySegment?.assetId)
+        val loaded = ShieldDownloadKeyStore.loadSavedEntries(context).firstOrNull { it.assetId == assetId }
+        assertEquals(assetId, loaded?.assetId)
+        assertEquals(mpdXml, loaded?.mpdXml)
+        assertEquals(manifestUrl, loaded?.shieldedManifestUrl)
 
         ShieldDownloadKeyStore.delete(context, assetId)
-        assertNull(ShieldDownloadKeyStore.findByUri(context, Uri.parse(manifestUrl)))
+        assertNull(ShieldDownloadKeyStore.loadSavedEntries(context).firstOrNull { it.assetId == assetId })
     }
 
     private fun hkdfSha256(ikm: ByteArray, info: ByteArray): ByteArray {
