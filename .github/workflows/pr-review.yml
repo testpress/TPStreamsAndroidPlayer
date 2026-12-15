@@ -4,10 +4,9 @@ name: PR Review with Progress Tracking
 # Example: https://github.com/anthropics/claude-code-action/blob/main/examples/pr-review-comprehensive.yml
 on:
   pull_request:
-    types:
-      - opened
-      - synchronize
-      - ready_for_review
+    types: [opened]
+  issue_comment:
+    types: [created]
 
 jobs:
   review-with-tracking:
