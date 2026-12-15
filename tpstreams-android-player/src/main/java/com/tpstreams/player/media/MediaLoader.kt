@@ -19,6 +19,7 @@ import com.tpstreams.player.download.DownloadPlaybackHandler
 import com.tpstreams.player.download.DownloadShieldRegistry
 import com.tpstreams.player.drm.DrmHandler
 import com.tpstreams.player.shield.ManifestShieldDashDataSourceFactory
+import com.tpstreams.player.shield.ManifestShieldException
 import com.tpstreams.player.shield.ShieldedManifestSession
 import com.tpstreams.player.tracks.TextTrackManager
 import com.tpstreams.player.util.MediaItemUtils
@@ -115,12 +116,17 @@ internal class MediaLoader(
         val session = activeShieldedManifestSession ?: return
         val mpdXml = activeShieldMpdXml ?: return
         val shieldedUrl = activeShieldUrl ?: return
-        val seed = session.exportSegmentSeed()
+        var seed: ByteArray? = null
         try {
+            seed = session.exportSegmentSeed()
             val downloadSession = ShieldedManifestSession.fromSeed(seed)
             DownloadShieldRegistry.register(assetId, shieldedUrl, mpdXml, downloadSession)
+        } catch (e: ManifestShieldException) {
+            logDebug("Failed to prepare Manifest Shield session for download: ${e.message}")
+        } catch (e: LinkageError) {
+            logDebug("Failed to load native library for Manifest Shield download: ${e.message}")
         } finally {
-            seed.fill(0)
+            seed?.fill(0)
         }
     }
 

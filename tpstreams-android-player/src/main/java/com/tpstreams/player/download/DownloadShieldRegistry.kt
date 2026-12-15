@@ -54,6 +54,9 @@ internal object DownloadShieldRegistry {
                 entry.mpdXml,
                 seed,
             )
+            if (!entries.containsKey(assetId)) {
+                ShieldDownloadKeyStore.delete(context, assetId)
+            }
         } finally {
             seed.fill(0)
         }
@@ -63,10 +66,17 @@ internal object DownloadShieldRegistry {
         entries.remove(assetId)?.session?.close()
     }
 
-    fun restorePersistedSessions(context: Context) {
+    fun restorePersistedSessions(
+        context: Context,
+        shouldRestore: (assetId: String) -> Boolean = { true },
+    ) {
         val appContext = context.applicationContext
         for (restored in ShieldDownloadKeyStore.loadSavedEntries(appContext)) {
             try {
+                if (!shouldRestore(restored.assetId)) {
+                    ShieldDownloadKeyStore.delete(appContext, restored.assetId)
+                    continue
+                }
                 if (entries.containsKey(restored.assetId)) continue
                 val session = ShieldedManifestSession.fromSeed(restored.segmentSeed)
                 val entry = ShieldDownloadEntry(
@@ -115,7 +125,7 @@ internal object DownloadShieldRegistry {
         }
         val path = parsed.rawPath ?: return ""
         val lastSlash = path.lastIndexOf('/')
-        if (lastSlash < 0) return ""
+        if (lastSlash <= 0) return ""
         val basePath = path.substring(0, lastSlash + 1)
         return buildString {
             if (parsed.scheme != null) append(parsed.scheme).append("://")

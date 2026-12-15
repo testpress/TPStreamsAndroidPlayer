@@ -38,5 +38,9 @@ class ManifestShieldCryptoTest {
             "https://cdn.example/transcoded/asset/",
             DownloadShieldRegistry.extractBaseUrl("https://cdn.example/transcoded/asset/manifest.bin?v=1")
         )
+        assertEquals(
+            "",
+            DownloadShieldRegistry.extractBaseUrl("https://cdn.example/manifest.bin")
+        )
     }
 }

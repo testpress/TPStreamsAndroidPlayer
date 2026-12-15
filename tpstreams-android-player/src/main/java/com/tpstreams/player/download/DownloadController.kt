@@ -223,7 +223,16 @@ object DownloadController {
             DOWNLOAD_NOTIFICATION_CHANNEL_ID
         )
 
-        DownloadShieldRegistry.restorePersistedSessions(appContext)
+        val downloadIndex = DefaultDownloadIndex(databaseProvider)
+        DownloadShieldRegistry.restorePersistedSessions(appContext) { assetId ->
+            val download = try {
+                downloadIndex.getDownload(assetId)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to inspect download index for $assetId", e)
+                return@restorePersistedSessions true
+            }
+            download != null && download.state != Download.STATE_COMPLETED
+        }
 
         downloadHttpDataSourceFactory = createShieldedDownloadDataSourceFactory(appContext, httpDataSourceFactory)
 
