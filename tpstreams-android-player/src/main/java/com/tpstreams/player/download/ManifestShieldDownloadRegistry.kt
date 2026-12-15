@@ -19,7 +19,7 @@ internal data class ManifestShieldDownloadEntry(
  * [ManifestShieldDownloadKeyStore] if the app process restarts before a download completes.
  */
 internal object ManifestShieldDownloadRegistry {
-    private const val TAG = "ManifestShieldDownloadRegistry"
+    private const val TAG = "ManifestShieldRegistry"
     private val entries = ConcurrentHashMap<String, ManifestShieldDownloadEntry>()
 
     fun register(

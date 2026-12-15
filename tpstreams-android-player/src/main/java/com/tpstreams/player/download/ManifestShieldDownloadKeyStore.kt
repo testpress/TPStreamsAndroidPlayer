@@ -26,7 +26,7 @@ import javax.security.auth.x500.X500Principal
  * if the app process is killed or restarted. Entries are deleted once completed or removed.
  */
 internal object ManifestShieldDownloadKeyStore {
-    private const val TAG = "ManifestShieldDownloadKeyStore"
+    private const val TAG = "ManifestShieldKeyStore"
     private const val PREFS_NAME = "tpstreams_shield_downloads"
     private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
     private const val KEY_ALIAS_AES = "tpstreams_manifest_shield_download_aes"
