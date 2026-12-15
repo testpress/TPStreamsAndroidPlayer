@@ -56,17 +56,20 @@ open class PlayerLifecycleManager(
      */
     open fun preservePlaybackStateAcrossTransition(action: () -> Unit) {
         val shouldPlay = player?.playWhenReady ?: false
+        val wasInTransition = isInTransition
         setInTransition(true)
-        
-        action()
-        
-        // Restore playback state after transition
-        if (shouldPlay && player?.playWhenReady == false) {
-            player?.play()
-        } else if (!shouldPlay && player?.playWhenReady == true) {
-            player?.pause()
+        try {
+            action()
+
+            // Restore playback state after transition.
+            if (shouldPlay && player?.playWhenReady == false) {
+                player?.play()
+            } else if (!shouldPlay && player?.playWhenReady == true) {
+                player?.pause()
+            }
+        } finally {
+            setInTransition(wasInTransition)
         }
-        setInTransition(false)
     }
     
     var onAppBackgrounded: (() -> Unit)? = null

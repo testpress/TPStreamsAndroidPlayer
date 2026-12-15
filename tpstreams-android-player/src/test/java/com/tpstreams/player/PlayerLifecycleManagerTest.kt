@@ -4,6 +4,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.media3.common.Player
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -259,6 +261,20 @@ class PlayerLifecycleManagerTest {
 
         verify(player, never()).play()
         verify(player, never()).pause()
+    }
+
+    @Test
+    fun `failed transition still lets the next lifecycle pause pause playback`() {
+        `when`(player.playWhenReady).thenReturn(true)
+        val failure = IllegalStateException("Fullscreen transition failed")
+
+        val thrown = assertThrows(IllegalStateException::class.java) {
+            manager.preservePlaybackStateAcrossTransition { throw failure }
+        }
+
+        assertSame(failure, thrown)
+        manager.onPause(lifecycleOwner)
+        verify(player).pause()
     }
 
     // ── ProcessLifecycleOwner isolation ─────────────────────────────────────
