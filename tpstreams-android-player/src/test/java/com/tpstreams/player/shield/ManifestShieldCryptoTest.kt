@@ -8,7 +8,7 @@ class ManifestShieldCryptoTest {
     @Test
     fun `rewriteSegmentUrl keeps rendition directory and query params and hashes only filename`() {
         var capturedFilename: String? = null
-        val rewritten = ShieldedDashDataSourceFactory.rewriteSegmentUrl(
+        val rewritten = ManifestShieldDashDataSourceFactory.rewriteSegmentUrl(
             "https://cdn.example/transcoded/asset/720p_h264_dash/video_720p_h264_1.mp4?token=abc&v=2"
         ) { filename ->
             capturedFilename = filename
@@ -25,7 +25,7 @@ class ManifestShieldCryptoTest {
     @Test
     fun `rewriteSegmentUrl leaves non-mp4 urls unchanged`() {
         val url = "https://cdn.example/transcoded/asset/720p_h264_dash/segment_1.m4s?token=abc"
-        val rewritten = ShieldedDashDataSourceFactory.rewriteSegmentUrl(url) {
+        val rewritten = ManifestShieldDashDataSourceFactory.rewriteSegmentUrl(url) {
             error("Should not hash non-mp4 URL")
         }
         assertEquals(url, rewritten)

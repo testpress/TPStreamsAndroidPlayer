@@ -28,4 +28,10 @@ data class AssetInfo(
     val isAes: Boolean = false,
     val shieldedManifestUrl: String? = null,
     val manifestShieldStatus: String? = null
-)
+) {
+    fun canFallbackToPlainDash(shieldedUrl: String): Boolean {
+        return !manifestShieldStatus.equals("manifest_only", ignoreCase = true) &&
+            mediaUrl.isNotBlank() &&
+            mediaUrl != shieldedUrl
+    }
+}

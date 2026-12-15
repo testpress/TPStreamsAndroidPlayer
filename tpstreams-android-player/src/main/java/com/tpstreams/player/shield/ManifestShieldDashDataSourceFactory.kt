@@ -17,7 +17,7 @@ import java.net.URI
  * and query parameters.
  */
 @UnstableApi
-internal class ShieldedDashDataSourceFactory(
+internal class ManifestShieldDashDataSourceFactory(
     private val upstreamFactory: DataSource.Factory,
     private val shieldedManifestUrl: String,
     mpdXml: String,
@@ -28,7 +28,7 @@ internal class ShieldedDashDataSourceFactory(
     private val shieldedManifestUri = Uri.parse(shieldedManifestUrl)
 
     override fun createDataSource(): DataSource {
-        return ShieldedDashDataSource(
+        return ManifestShieldDashDataSource(
             upstream = upstreamFactory.createDataSource(),
             shieldedManifestUri = shieldedManifestUri,
             mpdBytes = mpdBytes,
@@ -77,7 +77,7 @@ internal class ShieldedDashDataSourceFactory(
 }
 
 @UnstableApi
-private class ShieldedDashDataSource(
+private class ManifestShieldDashDataSource(
     private val upstream: DataSource,
     private val shieldedManifestUri: Uri,
     private val mpdBytes: ByteArray,
@@ -100,7 +100,7 @@ private class ShieldedDashDataSource(
 
         val originalUrl = dataSpec.uri.toString()
         val rewrittenUrl = try {
-            ShieldedDashDataSourceFactory.rewriteSegmentUrl(originalUrl) { filename ->
+            ManifestShieldDashDataSourceFactory.rewriteSegmentUrl(originalUrl) { filename ->
                 session.hashSegmentFilename(filename)
             }
         } catch (e: ManifestShieldException) {

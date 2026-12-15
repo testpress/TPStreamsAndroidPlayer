@@ -18,7 +18,7 @@ import com.tpstreams.player.download.DownloadController
 import com.tpstreams.player.download.DownloadPlaybackHandler
 import com.tpstreams.player.drm.DrmHandler
 import com.tpstreams.player.shield.ManifestShieldSession
-import com.tpstreams.player.shield.ShieldedDashDataSourceFactory
+import com.tpstreams.player.shield.ManifestShieldDashDataSourceFactory
 import com.tpstreams.player.tracks.TextTrackManager
 import com.tpstreams.player.util.MediaItemUtils
 import com.tpstreams.player.util.NetworkDiagnosticsManager
@@ -65,7 +65,7 @@ internal class MediaLoader(
         private set
 
     @Volatile
-    private var activeShieldSession: ManifestShieldSession? = null
+    private var activeManifestShieldSession: ManifestShieldSession? = null
 
     fun load() {
         CoroutineScope(Dispatchers.IO).launch {
@@ -105,8 +105,8 @@ internal class MediaLoader(
 
     /** Releases any active native Manifest Shield session. */
     fun release() {
-        activeShieldSession?.close()
-        activeShieldSession = null
+        activeManifestShieldSession?.close()
+        activeManifestShieldSession = null
     }
 
     /** Rebuilds the current DRM media item after the host app supplies a fresh token. */
@@ -144,7 +144,7 @@ internal class MediaLoader(
 
         val shieldedUrl = assetInfo.shieldedManifestUrl
         if (shieldedUrl != null) {
-            prepareShieldedPlayback(
+            prepareManifestShieldPlayback(
                 assetInfo = assetInfo,
                 orgId = orgId,
                 shieldedUrl = shieldedUrl,
@@ -165,7 +165,7 @@ internal class MediaLoader(
         )
     }
 
-    private fun prepareShieldedPlayback(
+    private fun prepareManifestShieldPlayback(
         assetInfo: AssetInfo,
         orgId: String,
         shieldedUrl: String,
@@ -177,7 +177,7 @@ internal class MediaLoader(
         playerScope.launch(Dispatchers.IO) {
             when (val result = AssetRepository.fetchShieldedManifest(orgId, assetId, mediaAccessToken, shieldedUrl)) {
                 is AssetRepository.ShieldedManifestResult.Failure -> {
-                    handleShieldLoadFailure(
+                    handleManifestShieldFailure(
                         assetInfo = assetInfo,
                         shieldedUrl = shieldedUrl,
                         failure = result.failure,
@@ -188,7 +188,7 @@ internal class MediaLoader(
                 }
                 is AssetRepository.ShieldedManifestResult.Success -> {
                     val mediaSource = try {
-                        buildShieldedMediaSource(
+                        buildManifestShieldMediaSource(
                             mediaItem = mediaItem,
                             shieldedUrl = shieldedUrl,
                             mpdXml = result.mpdXml,
@@ -196,7 +196,7 @@ internal class MediaLoader(
                         )
                     } catch (e: Exception) {
                         result.session.close()
-                        handleShieldLoadFailure(
+                        handleManifestShieldFailure(
                             assetInfo = assetInfo,
                             shieldedUrl = shieldedUrl,
                             failure = AssetRepository.AssetFetchFailure(
@@ -215,7 +215,7 @@ internal class MediaLoader(
                         assetInfo = assetInfo,
                         mediaItem = mediaItem,
                         mediaSource = mediaSource,
-                        shieldSession = result.session,
+                        manifestShieldSession = result.session,
                         resumePositionMs = resumePositionMs,
                         resumePlayWhenReady = resumePlayWhenReady,
                     )
@@ -224,7 +224,7 @@ internal class MediaLoader(
         }
     }
 
-    private fun handleShieldLoadFailure(
+    private fun handleManifestShieldFailure(
         assetInfo: AssetInfo,
         shieldedUrl: String,
         failure: AssetRepository.AssetFetchFailure,
@@ -232,12 +232,7 @@ internal class MediaLoader(
         resumePositionMs: Long?,
         resumePlayWhenReady: Boolean?,
     ) {
-        val shouldFallbackToPlainDash =
-            !assetInfo.manifestShieldStatus.equals("manifest_only", ignoreCase = true) &&
-                assetInfo.mediaUrl.isNotBlank() &&
-                assetInfo.mediaUrl != shieldedUrl
-
-        if (shouldFallbackToPlainDash) {
+        if (assetInfo.canFallbackToPlainDash(shieldedUrl)) {
             logDebug("Manifest Shield failed (${failure.exception.message}); falling back to mediaUrl")
             preparePlayer(
                 assetInfo.copy(shieldedManifestUrl = null),
@@ -250,7 +245,7 @@ internal class MediaLoader(
         }
     }
 
-    private fun buildShieldedMediaSource(
+    private fun buildManifestShieldMediaSource(
         mediaItem: MediaItem,
         shieldedUrl: String,
         mpdXml: String,
@@ -261,7 +256,7 @@ internal class MediaLoader(
             .setUpstreamDataSourceFactory(DownloadController.httpDataSourceFactory)
             .setCacheWriteDataSinkFactory(null)
 
-        val shieldDataSourceFactory = ShieldedDashDataSourceFactory(
+        val manifestShieldDataSourceFactory = ManifestShieldDashDataSourceFactory(
             upstreamFactory = cacheDataSourceFactory,
             shieldedManifestUrl = shieldedUrl,
             mpdXml = mpdXml,
@@ -271,7 +266,7 @@ internal class MediaLoader(
             DownloadController.httpDataSourceFactory,
         )
         return DefaultMediaSourceFactory(context)
-            .setDataSourceFactory(shieldDataSourceFactory)
+            .setDataSourceFactory(manifestShieldDataSourceFactory)
             .setDrmSessionManagerProvider(drmSessionManagerProvider)
             .createMediaSource(mediaItem)
     }
@@ -280,13 +275,13 @@ internal class MediaLoader(
         assetInfo: AssetInfo,
         mediaItem: MediaItem,
         mediaSource: MediaSource?,
-        shieldSession: ManifestShieldSession? = null,
+        manifestShieldSession: ManifestShieldSession? = null,
         resumePositionMs: Long?,
         resumePlayWhenReady: Boolean?,
     ) {
         val job = playerScope.launch(Dispatchers.Main) {
             if (!isActive) {
-                shieldSession?.close()
+                manifestShieldSession?.close()
                 return@launch
             }
             isLiveStream = assetInfo.isLiveStream
@@ -304,9 +299,9 @@ internal class MediaLoader(
             }
 
             // Close the previous session only after ExoPlayer switches to the new MediaSource.
-            val previousSession = activeShieldSession
-            activeShieldSession = shieldSession
-            if (previousSession != null && previousSession !== shieldSession) {
+            val previousSession = activeManifestShieldSession
+            activeManifestShieldSession = manifestShieldSession
+            if (previousSession != null && previousSession !== manifestShieldSession) {
                 previousSession.close()
             }
             if (resumePositionMs != null) {
@@ -328,8 +323,8 @@ internal class MediaLoader(
             }
         }
         job.invokeOnCompletion { cause ->
-            if (cause != null && shieldSession != null && activeShieldSession !== shieldSession) {
-                shieldSession.close()
+            if (cause != null && manifestShieldSession != null && activeManifestShieldSession !== manifestShieldSession) {
+                manifestShieldSession.close()
             }
         }
     }
