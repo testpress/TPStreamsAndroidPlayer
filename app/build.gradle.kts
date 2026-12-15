@@ -1,6 +1,5 @@
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
 }
 
 val isTestApk = project.hasProperty("isTestApk")
@@ -42,29 +41,26 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
     buildFeatures {
         viewBinding = true
     }
 
     if (isTestApk) {
-        androidComponents {
-            onVariants { variant ->
-                @Suppress("UnstableApiUsage")
-                variant.outputs.forEach { output ->
-                    (output as com.android.build.api.variant.impl.VariantOutputImpl)
-                        .outputFileName.set("${sdkVersion}.apk")
-                }
-            }
+        sourceSets.named("main") {
+            kotlin.directories.add("src/testApk/java")
+            res.directories.add("src/testApk/res")
         }
     }
 }
 
 if (isTestApk) {
-    android.sourceSets["main"].java.srcDir("src/testApk/java")
-    android.sourceSets["main"].res.srcDir("src/testApk/res")
+    androidComponents {
+        onVariants { variant ->
+            variant.outputs.forEach { output ->
+                output.outputFileName.set("${sdkVersion}.apk")
+            }
+        }
+    }
 }
 
 dependencies {
