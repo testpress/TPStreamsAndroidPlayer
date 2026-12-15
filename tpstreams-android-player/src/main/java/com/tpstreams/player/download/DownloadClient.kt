@@ -22,6 +22,9 @@ import androidx.media3.common.util.Util
 import android.net.Uri
 import com.tpstreams.player.util.MediaItemUtils
 import com.tpstreams.player.util.DownloadUtils
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 @UnstableApi
 class DownloadClient private constructor(private val context: Context) {
@@ -149,14 +152,20 @@ class DownloadClient private constructor(private val context: Context) {
 
         getAssetInfo(assetId, accessToken, object : AssetRepository.AssetCallback {
             override fun onSuccess(assetInfo: AssetInfo) {
-                if (resolution != null) {
-                    performStartDownload(assetInfo, assetInfo.title, orgId, assetId, accessToken, resolution, metadata, offlineLicenseExpireTime = licenseExpireTime)
+                val shieldedUrl = assetInfo.shieldedManifestUrl
+                if (shieldedUrl != null) {
+                    prepareShieldedDownload(
+                        assetInfo = assetInfo,
+                        orgId = orgId,
+                        assetId = assetId,
+                        accessToken = accessToken,
+                        shieldedUrl = shieldedUrl,
+                        resolution = resolution,
+                        metadata = metadata,
+                        offlineLicenseExpireTime = licenseExpireTime,
+                    )
                 } else {
-                    if (context is androidx.fragment.app.FragmentActivity) {
-                        showDownloadOptions(context, assetInfo, assetInfo.title, orgId, assetId, accessToken, metadata, licenseExpireTime)
-                    } else {
-                        Log.e(TAG, "Resolution is required for non-activity contexts")
-                    }
+                    proceedWithDownload(assetInfo, orgId, assetId, accessToken, resolution, metadata, licenseExpireTime)
                 }
             }
 
@@ -167,6 +176,69 @@ class DownloadClient private constructor(private val context: Context) {
                 listeners.toList().forEach { it.onDownloadFailed(failedItem, Exception("Failed to fetch asset info: $message")) }
             }
         })
+    }
+
+    private fun proceedWithDownload(
+        assetInfo: AssetInfo,
+        orgId: String,
+        assetId: String,
+        accessToken: String,
+        resolution: String?,
+        metadata: Map<String, String>?,
+        offlineLicenseExpireTime: Long,
+    ) {
+        if (resolution != null) {
+            performStartDownload(assetInfo, assetInfo.title, orgId, assetId, accessToken, resolution, metadata, offlineLicenseExpireTime = offlineLicenseExpireTime)
+        } else if (context is androidx.fragment.app.FragmentActivity) {
+            showDownloadOptions(context, assetInfo, assetInfo.title, orgId, assetId, accessToken, metadata, offlineLicenseExpireTime)
+        } else {
+            Log.e(TAG, "Resolution is required for non-activity contexts")
+        }
+    }
+
+    private fun prepareShieldedDownload(
+        assetInfo: AssetInfo,
+        orgId: String,
+        assetId: String,
+        accessToken: String,
+        shieldedUrl: String,
+        resolution: String?,
+        metadata: Map<String, String>?,
+        offlineLicenseExpireTime: Long,
+    ) {
+        CoroutineScope(Dispatchers.IO).launch {
+            when (val result = AssetRepository.fetchShieldedManifest(orgId, assetId, accessToken, shieldedUrl)) {
+                is AssetRepository.ShieldedManifestResult.Success -> {
+                    DownloadShieldRegistry.register(context, assetId, shieldedUrl, result.mpdXml, result.session)
+                    CoroutineScope(Dispatchers.Main).launch {
+                        proceedWithDownload(assetInfo, orgId, assetId, accessToken, resolution, metadata, offlineLicenseExpireTime)
+                    }
+                }
+                is AssetRepository.ShieldedManifestResult.Failure -> {
+                    val shouldFallbackToPlainDash =
+                        !assetInfo.manifestShieldStatus.equals("manifest_only", ignoreCase = true) &&
+                            assetInfo.mediaUrl.isNotBlank() &&
+                            assetInfo.mediaUrl != shieldedUrl
+                    CoroutineScope(Dispatchers.Main).launch {
+                        if (shouldFallbackToPlainDash) {
+                            proceedWithDownload(
+                                assetInfo.copy(shieldedManifestUrl = null),
+                                orgId,
+                                assetId,
+                                accessToken,
+                                resolution,
+                                metadata,
+                                offlineLicenseExpireTime,
+                            )
+                        } else {
+                            val message = result.failure.getMessage("download")
+                            val failedItem = DownloadItem(assetId, assetInfo.title, null, 0, 0, 0f, Download.STATE_FAILED, metadata ?: emptyMap())
+                            listeners.toList().forEach { it.onDownloadFailed(failedItem, Exception("Failed to load Manifest Shield: $message")) }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun showDownloadOptions(

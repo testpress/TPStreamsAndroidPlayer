@@ -1,8 +1,11 @@
 package com.tpstreams.player.shield
 
+import android.net.Uri
 import android.util.Base64
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.tpstreams.player.data.network.api.TPStreamsApiService
+import com.tpstreams.player.download.ShieldDownloadKeyStore
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -109,6 +112,11 @@ class ManifestShieldCryptoInstrumentedTest {
             assertEquals("$expectedHex.mp4", nativeHash)
             assertTrue(nativeHash.endsWith(".mp4"))
             assertEquals(36, nativeHash.length)
+
+            val exportedSeed = session.exportSegmentSeed()
+            ShieldedManifestSession.fromSeed(exportedSeed).use { restoredSession ->
+                assertEquals(nativeHash, restoredSession.hashSegmentFilename(filename))
+            }
         }
     }
 
@@ -159,6 +167,31 @@ class ManifestShieldCryptoInstrumentedTest {
         val plainInfo = api.parseAsset(plainJson)
         assertEquals("https://cdn.example/plain.mpd", plainInfo.mediaUrl)
         assertNull(plainInfo.shieldedManifestUrl)
+    }
+
+    @Test
+    fun shieldDownloadKeyStoreSavesFindsAndDeletesEncryptedEntry() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val assetId = "test_shield_dl_asset"
+        val manifestUrl = "https://cdn.example/transcoded/$assetId/manifest.bin"
+        val mpdXml = "<MPD/>"
+        val seed = ByteArray(32) { it.toByte() }
+
+        ShieldDownloadKeyStore.delete(context, assetId)
+        ShieldDownloadKeyStore.save(context, assetId, manifestUrl, mpdXml, seed)
+
+        val byManifest = ShieldDownloadKeyStore.findByUri(context, Uri.parse(manifestUrl))
+        assertEquals(assetId, byManifest?.assetId)
+        assertEquals(mpdXml, byManifest?.mpdXml)
+
+        val bySegment = ShieldDownloadKeyStore.findByUri(
+            context,
+            Uri.parse("https://cdn.example/transcoded/$assetId/720p/seg_1.mp4"),
+        )
+        assertEquals(assetId, bySegment?.assetId)
+
+        ShieldDownloadKeyStore.delete(context, assetId)
+        assertNull(ShieldDownloadKeyStore.findByUri(context, Uri.parse(manifestUrl)))
     }
 
     private fun hkdfSha256(ikm: ByteArray, info: ByteArray): ByteArray {

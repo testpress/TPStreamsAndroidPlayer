@@ -1,5 +1,6 @@
 package com.tpstreams.player.shield
 
+import com.tpstreams.player.download.DownloadShieldRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -29,5 +30,13 @@ class ManifestShieldCryptoTest {
             error("Should not hash non-mp4 URL")
         }
         assertEquals(url, rewritten)
+    }
+
+    @Test
+    fun `extractBaseUrl preserves directory path without manifest filename or query`() {
+        assertEquals(
+            "https://cdn.example/transcoded/asset/",
+            DownloadShieldRegistry.extractBaseUrl("https://cdn.example/transcoded/asset/manifest.bin?v=1")
+        )
     }
 }

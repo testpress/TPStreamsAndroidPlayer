@@ -9,11 +9,13 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.DatabaseProvider
 import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.ByteArrayDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
@@ -26,6 +28,8 @@ import androidx.core.app.NotificationCompat
 import androidx.media3.exoplayer.drm.OfflineLicenseHelper
 import androidx.media3.exoplayer.drm.DrmSessionEventListener
 import com.tpstreams.player.R
+import com.tpstreams.player.shield.ManifestShieldException
+import com.tpstreams.player.shield.ShieldedDashDataSourceFactory
 import com.tpstreams.player.util.PlayerUserAgent
 import com.tpstreams.player.util.WidevinePlaybackLevelResolver
 import com.tpstreams.player.util.WidevineDrmSessionManagerProvider
@@ -66,6 +70,8 @@ object DownloadController {
     
     lateinit var httpDataSourceFactory: DataSource.Factory
         private set
+
+    private lateinit var downloadHttpDataSourceFactory: DataSource.Factory
     
     lateinit var databaseProvider: DatabaseProvider
         private set
@@ -78,7 +84,8 @@ object DownloadController {
     @Synchronized
     internal fun resetForTesting() {
         if (::downloadManager.isInitialized) {
-            downloadManager.release()
+            DownloadShieldRegistry.releaseInMemory()
+        downloadManager.release()
         }
         if (::downloadCache.isInitialized) {
             downloadCache.release()
@@ -214,13 +221,15 @@ object DownloadController {
             DOWNLOAD_NOTIFICATION_CHANNEL_ID
         )
 
+        downloadHttpDataSourceFactory = createShieldedDownloadDataSourceFactory(appContext, httpDataSourceFactory)
+
         downloadExecutor = Executors.newFixedThreadPool(6)
         
         downloadManager = DownloadManager(
             appContext,
             databaseProvider,
             downloadCache,
-            DefaultDataSource.Factory(appContext, httpDataSourceFactory),
+            DefaultDataSource.Factory(appContext, downloadHttpDataSourceFactory),
             downloadExecutor!!
         ).apply {
             maxParallelDownloads = 3
@@ -240,6 +249,7 @@ object DownloadController {
 
                 val notification = when (download.state) {
                     Download.STATE_COMPLETED -> {
+                        DownloadShieldRegistry.remove(appContext, download.request.id)
                         Log.d(TAG, "Download completed notification sent for: ${download.request.id}")
                         notificationHelper.buildDownloadCompletedNotification(
                             appContext,
@@ -250,6 +260,7 @@ object DownloadController {
                     }
 
                     Download.STATE_FAILED -> {
+                        DownloadShieldRegistry.remove(appContext, download.request.id)
                         Log.e(TAG, "Download failed notification sent for: ${download.request.id}, Error: ${finalException?.message}")
                         notificationHelper.buildDownloadFailedNotification(
                             appContext,
@@ -257,6 +268,11 @@ object DownloadController {
                             null,
                             null
                         )
+                    }
+
+                    Download.STATE_REMOVING -> {
+                        DownloadShieldRegistry.remove(appContext, download.request.id)
+                        null
                     }
 
                     else -> null
@@ -383,7 +399,76 @@ object DownloadController {
         if (!isInitialized) {
             initialize(context)
         }
-        return DefaultDataSource.Factory(context, httpDataSourceFactory)
+        return DefaultDataSource.Factory(context, downloadHttpDataSourceFactory)
+    }
+
+    private fun createShieldedDownloadDataSourceFactory(
+        appContext: Context,
+        upstreamFactory: DataSource.Factory,
+    ): DataSource.Factory {
+        return DataSource.Factory {
+            ShieldedDownloadDataSource(appContext, upstreamFactory.createDataSource())
+        }
+    }
+
+    private class ShieldedDownloadDataSource(
+        private val appContext: Context,
+        private val upstream: DataSource,
+    ) : DataSource {
+        private var activeDataSource: DataSource? = null
+        private val transferListeners = mutableListOf<TransferListener>()
+
+        override fun addTransferListener(transferListener: TransferListener) {
+            transferListeners.add(transferListener)
+            upstream.addTransferListener(transferListener)
+        }
+
+        override fun open(dataSpec: DataSpec): Long {
+            val entry = DownloadShieldRegistry.findForUri(appContext, dataSpec.uri)
+            if (entry != null) {
+                if (dataSpec.uri == entry.shieldedManifestUri) {
+                    val mpdSource = ByteArrayDataSource(entry.mpdXml.toByteArray(Charsets.UTF_8))
+                    transferListeners.forEach { mpdSource.addTransferListener(it) }
+                    activeDataSource = mpdSource
+                    return mpdSource.open(dataSpec)
+                }
+
+                val originalUrl = dataSpec.uri.toString()
+                val rewrittenUrl = try {
+                    ShieldedDashDataSourceFactory.rewriteSegmentUrl(originalUrl) { filename ->
+                        entry.session.hashSegmentFilename(filename)
+                    }
+                } catch (e: ManifestShieldException) {
+                    throw IOException("Failed to hash Manifest Shield segment filename", e)
+                }
+                val resolvedSpec = if (rewrittenUrl != originalUrl) {
+                    dataSpec.buildUpon().setUri(Uri.parse(rewrittenUrl)).build()
+                } else {
+                    dataSpec
+                }
+                activeDataSource = upstream
+                return upstream.open(resolvedSpec)
+            }
+
+            activeDataSource = upstream
+            return upstream.open(dataSpec)
+        }
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+            activeDataSource?.read(buffer, offset, length) ?: -1
+
+        override fun getUri(): Uri? = activeDataSource?.uri
+
+        override fun getResponseHeaders(): Map<String, List<String>> =
+            activeDataSource?.responseHeaders ?: emptyMap()
+
+        override fun close() {
+            try {
+                activeDataSource?.close()
+            } finally {
+                activeDataSource = null
+            }
+        }
     }
     
     internal fun createRenderersFactory(context: Context): DefaultRenderersFactory {
@@ -860,6 +945,7 @@ object DownloadController {
     fun releaseResources() {
         if (!isInitialized) return
         
+        DownloadShieldRegistry.releaseInMemory()
         downloadManager.release()
         downloadCache.release()
         downloadExecutor?.shutdownNow()

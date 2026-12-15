@@ -97,11 +97,13 @@ internal class DownloadActions(private val view: TPStreamsPlayerView) : Download
                     }
     
                     val updatedMediaItem = mediaItem.updateMediaItemDrmConfig(token)
+                    tpsPlayer.registerActiveShieldForDownload(view.context)
                     downloadClient.startDownload(updatedMediaItem, resolution, metadata, totalSize, offlineLicenseExpireTime)
                 }
                 return@isTokenValid
             }
-    
+
+            tpsPlayer.registerActiveShieldForDownload(view.context)
             downloadClient.startDownload(mediaItem, resolution, metadata, totalSize, offlineLicenseExpireTime)
         }
     }
