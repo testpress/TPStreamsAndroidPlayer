@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.24] - 2026-12-17
+
+### Fixed
+
+- Restore normal playback pause and resume when switching apps after a failed fullscreen transition.
+- Fix DRM license failures during playback and downloads for Testpress courses that allow Android access but block web access.
+
+### Changed
+
+- Keep Media3 exception names readable in error reports from minified apps.
+
 ## [1.2.23] - 2026-12-10
 
 ### Fixed
