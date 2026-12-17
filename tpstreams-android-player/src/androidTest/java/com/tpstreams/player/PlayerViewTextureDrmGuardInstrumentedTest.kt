@@ -6,6 +6,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.tpstreams.player.constants.PlaybackError
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -28,7 +29,7 @@ class PlayerViewTextureDrmGuardInstrumentedTest {
     }
 
     @Test
-    fun l1DrmOnTextureView_isStoppedInsteadOfRenderingBlackVideo() {
+    fun l1DrmOnTextureView_stopsPlaybackAndReportsError() {
         val orgId = PlayerViewTestSupport.instrumentationArgumentOrDefault("orgId", PlayerViewTestSupport.DEFAULT_ORG_ID)
         val assetId = PlayerViewTestSupport.instrumentationArgumentOrDefault("drmAssetId", PlayerViewTestSupport.DEFAULT_DRM_ASSET_ID)
         val accessToken = PlayerViewTestSupport.instrumentationArgumentOrDefault("drmAccessToken", PlayerViewTestSupport.DEFAULT_ACCESS_TOKEN)
@@ -36,6 +37,7 @@ class PlayerViewTextureDrmGuardInstrumentedTest {
         ActivityScenario.launch(FullscreenTestActivity::class.java).use { scenario ->
             var player: TPStreamsPlayer? = null
             val tracksChanged = CountDownLatch(1)
+            val guardErrorReported = CountDownLatch(1)
             val isPlaying = AtomicBoolean(true)
             val playbackState = java.util.concurrent.atomic.AtomicInteger(Player.STATE_IDLE)
             var nativeLevel: String? = null
@@ -59,6 +61,15 @@ class PlayerViewTextureDrmGuardInstrumentedTest {
                     )
                     player = createdPlayer
                     nativeLevel = createdPlayer.getNativeWidevineLevel()
+                    createdPlayer.addListener(object : TPStreamsPlayer.Listener {
+                        override fun onError(error: PlaybackError, message: String) {
+                            if (error == PlaybackError.UNSPECIFIED &&
+                                message == "This video requires a secure display mode that the player could not use."
+                            ) {
+                                guardErrorReported.countDown()
+                            }
+                        }
+                    })
                     createdPlayer.addListener(object : Player.Listener {
                         override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                             tracksChanged.countDown()
@@ -77,6 +88,10 @@ class PlayerViewTextureDrmGuardInstrumentedTest {
                 assertTrue(
                     "The configured asset must be recognized as DRM before testing the TextureView guard",
                     scenarioOnActivity(scenario) { player!!.isDrmContent }
+                )
+                assertTrue(
+                    "The TextureView guard must report its error to the SDK listener",
+                    guardErrorReported.await(5, TimeUnit.SECONDS)
                 )
                 val deadline = SystemClock.elapsedRealtime() + 5_000L
                 while (SystemClock.elapsedRealtime() < deadline) {
