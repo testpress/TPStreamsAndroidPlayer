@@ -7,7 +7,6 @@ import android.os.Build
 import android.util.Log
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.common.util.Util
 import androidx.media3.database.DatabaseProvider
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
@@ -27,6 +26,7 @@ import androidx.core.app.NotificationCompat
 import androidx.media3.exoplayer.drm.OfflineLicenseHelper
 import androidx.media3.exoplayer.drm.DrmSessionEventListener
 import com.tpstreams.player.R
+import com.tpstreams.player.util.PlayerUserAgent
 import com.tpstreams.player.util.WidevinePlaybackLevelResolver
 import com.tpstreams.player.util.WidevineDrmSessionManagerProvider
 import androidx.media3.common.TrackSelectionParameters
@@ -129,7 +129,7 @@ object DownloadController {
             .setConnectTimeoutMs(30000)
             .setReadTimeoutMs(30000)
             .setAllowCrossProtocolRedirects(true)
-            .setUserAgent(Util.getUserAgent(appContext, "TPStreams Player"))
+            .setUserAgent(PlayerUserAgent.get(appContext))
 
         val tokenCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
@@ -773,7 +773,7 @@ object DownloadController {
     ): DataSource.Factory {
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
-            .setUserAgent(Util.getUserAgent(context, "TPStreams Player"))
+            .setUserAgent(PlayerUserAgent.get(context))
             .setDefaultRequestProperties(drmConfig.licenseRequestHeaders)
 
         return DefaultDataSource.Factory(context, httpDataSourceFactory)
