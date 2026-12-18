@@ -16,8 +16,10 @@ import com.tpstreams.player.data.AssetRepository
 import com.tpstreams.player.data.network.model.AssetInfo
 import com.tpstreams.player.download.DownloadController
 import com.tpstreams.player.download.DownloadPlaybackHandler
+import com.tpstreams.player.download.ManifestShieldDownloadRegistry
 import com.tpstreams.player.drm.DrmHandler
 import com.tpstreams.player.shield.ManifestShieldDashDataSourceFactory
+import com.tpstreams.player.shield.ManifestShieldException
 import com.tpstreams.player.shield.ShieldedManifestSession
 import com.tpstreams.player.tracks.TextTrackManager
 import com.tpstreams.player.util.MediaItemUtils
@@ -67,6 +69,12 @@ internal class MediaLoader(
     @Volatile
     private var activeShieldedManifestSession: ShieldedManifestSession? = null
 
+    @Volatile
+    private var activeShieldMpdXml: String? = null
+
+    @Volatile
+    private var activeShieldUrl: String? = null
+
     fun load() {
         CoroutineScope(Dispatchers.IO).launch {
             if (downloadPlaybackHandler.playFromDownload(assetId)) return@launch
@@ -103,10 +111,31 @@ internal class MediaLoader(
         }
     }
 
+    /** Copies the active Manifest Shield session into [ManifestShieldDownloadRegistry] so in-player downloads work. */
+    fun prepareManifestShieldForDownload(appContext: Context) {
+        val session = activeShieldedManifestSession ?: return
+        val mpdXml = activeShieldMpdXml ?: return
+        val shieldedUrl = activeShieldUrl ?: return
+        var seed: ByteArray? = null
+        try {
+            seed = session.exportSegmentSeed()
+            val downloadSession = ShieldedManifestSession.fromSeed(seed)
+            ManifestShieldDownloadRegistry.register(assetId, shieldedUrl, mpdXml, downloadSession)
+        } catch (e: ManifestShieldException) {
+            logDebug("Failed to prepare Manifest Shield session for download: ${e.message}")
+        } catch (e: LinkageError) {
+            logDebug("Failed to load native library for Manifest Shield download: ${e.message}")
+        } finally {
+            seed?.fill(0)
+        }
+    }
+
     /** Releases any active native Manifest Shield session. */
     fun release() {
         activeShieldedManifestSession?.close()
         activeShieldedManifestSession = null
+        activeShieldMpdXml = null
+        activeShieldUrl = null
     }
 
     /** Rebuilds the current DRM media item after the host app supplies a fresh token. */
@@ -216,6 +245,8 @@ internal class MediaLoader(
                         mediaItem = mediaItem,
                         mediaSource = mediaSource,
                         shieldedManifestSession = result.session,
+                        shieldMpdXml = result.mpdXml,
+                        shieldUrl = shieldedUrl,
                         resumePositionMs = resumePositionMs,
                         resumePlayWhenReady = resumePlayWhenReady,
                     )
@@ -276,6 +307,8 @@ internal class MediaLoader(
         mediaItem: MediaItem,
         mediaSource: MediaSource?,
         shieldedManifestSession: ShieldedManifestSession? = null,
+        shieldMpdXml: String? = null,
+        shieldUrl: String? = null,
         resumePositionMs: Long?,
         resumePlayWhenReady: Boolean?,
     ) {
@@ -301,6 +334,8 @@ internal class MediaLoader(
             // Close the previous session only after ExoPlayer switches to the new MediaSource.
             val previousSession = activeShieldedManifestSession
             activeShieldedManifestSession = shieldedManifestSession
+            activeShieldMpdXml = shieldMpdXml
+            activeShieldUrl = shieldUrl
             if (previousSession != null && previousSession !== shieldedManifestSession) {
                 previousSession.close()
             }

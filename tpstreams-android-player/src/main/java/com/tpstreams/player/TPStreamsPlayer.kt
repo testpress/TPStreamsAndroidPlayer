@@ -946,6 +946,10 @@ class TPStreamsPlayer internal constructor(
      */
     override fun getPlaybackState(): Int = exoPlayer.playbackState
 
+    internal fun prepareManifestShieldForDownload(context: Context) {
+        mediaLoader.prepareManifestShieldForDownload(context)
+    }
+
     override fun release() {
         if (released) return
         released = true

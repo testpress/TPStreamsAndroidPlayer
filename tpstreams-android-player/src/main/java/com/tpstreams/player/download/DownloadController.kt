@@ -9,11 +9,13 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.DatabaseProvider
 import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.ByteArrayDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
@@ -26,6 +28,8 @@ import androidx.core.app.NotificationCompat
 import androidx.media3.exoplayer.drm.OfflineLicenseHelper
 import androidx.media3.exoplayer.drm.DrmSessionEventListener
 import com.tpstreams.player.R
+import com.tpstreams.player.shield.ManifestShieldDashDataSourceFactory
+import com.tpstreams.player.shield.ManifestShieldException
 import com.tpstreams.player.util.PlayerUserAgent
 import com.tpstreams.player.util.WidevinePlaybackLevelResolver
 import com.tpstreams.player.util.WidevineDrmSessionManagerProvider
@@ -44,7 +48,9 @@ import androidx.media3.exoplayer.offline.DefaultDownloadIndex
 import androidx.annotation.VisibleForTesting
 import com.tpstreams.player.TPStreamsPlayer
 import com.tpstreams.player.TPStreamsSDK
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 
@@ -66,6 +72,8 @@ object DownloadController {
     
     lateinit var httpDataSourceFactory: DataSource.Factory
         private set
+
+    private lateinit var downloadHttpDataSourceFactory: DataSource.Factory
     
     lateinit var databaseProvider: DatabaseProvider
         private set
@@ -88,6 +96,7 @@ object DownloadController {
         }
         downloadExecutor?.shutdownNow()
         downloadExecutor = null
+        ManifestShieldDownloadRegistry.releaseInMemory()
         isInitialized = false
     }
 
@@ -214,13 +223,26 @@ object DownloadController {
             DOWNLOAD_NOTIFICATION_CHANNEL_ID
         )
 
+        val downloadIndex = DefaultDownloadIndex(databaseProvider)
+        ManifestShieldDownloadRegistry.restorePersistedSessions(appContext) { assetId ->
+            val download = try {
+                downloadIndex.getDownload(assetId)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to inspect download index for $assetId", e)
+                return@restorePersistedSessions true
+            }
+            download != null && download.state != Download.STATE_COMPLETED
+        }
+
+        downloadHttpDataSourceFactory = createManifestShieldDownloadDataSourceFactory(appContext, httpDataSourceFactory)
+
         downloadExecutor = Executors.newFixedThreadPool(6)
         
         downloadManager = DownloadManager(
             appContext,
             databaseProvider,
             downloadCache,
-            DefaultDataSource.Factory(appContext, httpDataSourceFactory),
+            DefaultDataSource.Factory(appContext, downloadHttpDataSourceFactory),
             downloadExecutor!!
         ).apply {
             maxParallelDownloads = 3
@@ -240,6 +262,7 @@ object DownloadController {
 
                 val notification = when (download.state) {
                     Download.STATE_COMPLETED -> {
+                        ManifestShieldDownloadRegistry.remove(appContext, download.request.id)
                         Log.d(TAG, "Download completed notification sent for: ${download.request.id}")
                         notificationHelper.buildDownloadCompletedNotification(
                             appContext,
@@ -257,6 +280,11 @@ object DownloadController {
                             null,
                             null
                         )
+                    }
+
+                    Download.STATE_REMOVING -> {
+                        ManifestShieldDownloadRegistry.remove(appContext, download.request.id)
+                        null
                     }
 
                     else -> null
@@ -383,7 +411,76 @@ object DownloadController {
         if (!isInitialized) {
             initialize(context)
         }
-        return DefaultDataSource.Factory(context, httpDataSourceFactory)
+        return DefaultDataSource.Factory(context, downloadHttpDataSourceFactory)
+    }
+
+    private fun createManifestShieldDownloadDataSourceFactory(
+        appContext: Context,
+        upstreamFactory: DataSource.Factory,
+    ): DataSource.Factory {
+        return DataSource.Factory {
+            ManifestShieldDownloadDataSource(appContext, upstreamFactory.createDataSource())
+        }
+    }
+
+    private class ManifestShieldDownloadDataSource(
+        private val appContext: Context,
+        private val upstream: DataSource,
+    ) : DataSource {
+        private var activeDataSource: DataSource? = null
+        private val transferListeners = mutableListOf<TransferListener>()
+
+        override fun addTransferListener(transferListener: TransferListener) {
+            transferListeners.add(transferListener)
+            upstream.addTransferListener(transferListener)
+        }
+
+        override fun open(dataSpec: DataSpec): Long {
+            val entry = ManifestShieldDownloadRegistry.findForUri(dataSpec.uri)
+            if (entry != null) {
+                if (dataSpec.uri == entry.shieldedManifestUri) {
+                    val mpdSource = ByteArrayDataSource(entry.mpdXml.toByteArray(Charsets.UTF_8))
+                    transferListeners.forEach { mpdSource.addTransferListener(it) }
+                    activeDataSource = mpdSource
+                    return mpdSource.open(dataSpec)
+                }
+
+                val originalUrl = dataSpec.uri.toString()
+                val rewrittenUrl = try {
+                    ManifestShieldDashDataSourceFactory.rewriteSegmentUrl(originalUrl) { filename ->
+                        entry.session.hashSegmentFilename(filename)
+                    }
+                } catch (e: ManifestShieldException) {
+                    throw IOException("Failed to hash Manifest Shield segment filename", e)
+                }
+                val resolvedSpec = if (rewrittenUrl != originalUrl) {
+                    dataSpec.buildUpon().setUri(Uri.parse(rewrittenUrl)).build()
+                } else {
+                    dataSpec
+                }
+                activeDataSource = upstream
+                return upstream.open(resolvedSpec)
+            }
+
+            activeDataSource = upstream
+            return upstream.open(dataSpec)
+        }
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+            activeDataSource?.read(buffer, offset, length) ?: -1
+
+        override fun getUri(): Uri? = activeDataSource?.uri
+
+        override fun getResponseHeaders(): Map<String, List<String>> =
+            activeDataSource?.responseHeaders ?: emptyMap()
+
+        override fun close() {
+            try {
+                activeDataSource?.close()
+            } finally {
+                activeDataSource = null
+            }
+        }
     }
     
     internal fun createRenderersFactory(context: Context): DefaultRenderersFactory {
@@ -423,19 +520,20 @@ object DownloadController {
                     // findDrmFormat() must not be called in that case.
                     if (isMediaItemContainsDrm(mediaItem)) {
                         if (!tracksInfoAvailable) {
+                            ManifestShieldDownloadRegistry.removeInMemory(mediaItem.mediaId)
                             Log.e(TAG, "DRM download failed: track info unavailable for ${mediaItem.mediaId}")
                         } else {
                             val drmRequest = mediaItem.localConfiguration?.drmConfiguration?.let { drmConfig ->
                                 handleDrmDownload(context, drmConfig, helper, request, offlineLicenseExpireTime)
                             }
                             if (drmRequest != null) {
-                                TPSDownloadService.sendDownload(context, drmRequest, true)
-                                Log.d(TAG, "DRM download started for: ${mediaItem.mediaId}, resolution: $resolution")
+                                enqueueDownload(context, mediaItem.mediaId, drmRequest, "DRM download started for: ${mediaItem.mediaId}, resolution: $resolution")
+                            } else {
+                                ManifestShieldDownloadRegistry.removeInMemory(mediaItem.mediaId)
                             }
                         }
                     } else {
-                        TPSDownloadService.sendDownload(context, request, true)
-                        Log.d(TAG, "Download started for: ${mediaItem.mediaId}, resolution: $resolution")
+                        enqueueDownload(context, mediaItem.mediaId, request, "Download started for: ${mediaItem.mediaId}, resolution: $resolution")
                     }
                 } finally {
                     helper.release()
@@ -444,12 +542,27 @@ object DownloadController {
             
             override fun onPrepareError(helper: DownloadHelper, e: IOException) {
                 try {
+                    ManifestShieldDownloadRegistry.removeInMemory(mediaItem.mediaId)
                     Log.e(TAG, "Error preparing download: ${e.message}", e)
                 } finally {
                     helper.release()
                 }
             }
         })
+    }
+
+    private fun enqueueDownload(
+        context: Context,
+        assetId: String,
+        downloadRequest: DownloadRequest,
+        logMessage: String,
+    ) {
+        val appContext = context.applicationContext
+        CoroutineScope(Dispatchers.IO).launch {
+            ManifestShieldDownloadRegistry.persist(appContext, assetId)
+            TPSDownloadService.sendDownload(appContext, downloadRequest, true)
+            Log.d(TAG, logMessage)
+        }
     }
 
     private fun buildTrackSelectionParameters(resolution: String): TrackSelectionParameters {
@@ -863,6 +976,7 @@ object DownloadController {
         downloadManager.release()
         downloadCache.release()
         downloadExecutor?.shutdownNow()
+        ManifestShieldDownloadRegistry.releaseInMemory()
         isInitialized = false
         Log.d(TAG, "Download resources released")
     }

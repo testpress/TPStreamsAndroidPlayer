@@ -24,6 +24,8 @@ internal object ManifestShieldNative {
     ): String
 
     external fun nativeHashSegmentFilename(handle: Long, filename: String): String
+    external fun nativeExportSegmentSeed(handle: Long): ByteArray
+    external fun nativeCreateSessionWithSeed(seed: ByteArray): Long
     external fun nativeDestroySession(handle: Long)
 }
 
@@ -79,6 +81,11 @@ internal class ShieldedManifestSession private constructor(
         ManifestShieldNative.nativeHashSegmentFilename(handle, originalFilename)
     }
 
+    fun exportSegmentSeed(): ByteArray = lock.read {
+        checkNotClosed()
+        ManifestShieldNative.nativeExportSegmentSeed(handle)
+    }
+
     override fun close() {
         lock.write {
             if (!closed) {
@@ -103,6 +110,14 @@ internal class ShieldedManifestSession private constructor(
             val handle = ManifestShieldNative.nativeCreateSession()
             if (handle == 0L) {
                 throw ManifestShieldException("Failed to create native shield session")
+            }
+            return ShieldedManifestSession(handle)
+        }
+
+        fun fromSeed(seed: ByteArray): ShieldedManifestSession {
+            val handle = ManifestShieldNative.nativeCreateSessionWithSeed(seed)
+            if (handle == 0L) {
+                throw ManifestShieldException("Failed to restore native shield session from seed")
             }
             return ShieldedManifestSession(handle)
         }
