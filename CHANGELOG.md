@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-18
+
+### Added
+
+- Support playback of Manifest Shield–protected DASH streams, with automatic fallback to standard playback when Manifest Shield is not enabled for an asset.
+- Support offline downloads and resuming interrupted downloads for Manifest Shield–protected content, alongside existing offline DRM downloads.
+
+### Fixed
+
+- Notify host app player error listeners when DRM playback is blocked on Widevine L1 devices using `TextureView`, instead of leaving the player idle without an error callback.
+
 ## [1.2.24] - 2026-12-17
 
 ### Fixed
