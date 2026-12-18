@@ -219,7 +219,10 @@ class TPStreamsPlayerView @JvmOverloads constructor(
                 "with DRM-protected content. Playback halted to prevent black screen and UI shuddering."
             )
             player.stop()
-            showErrorMessage("DRM protected content cannot be played in Performance mode on this device.")
+            player.notifyError(
+                PlaybackError.UNSPECIFIED,
+                "This video requires a secure display mode that the player could not use."
+            )
             return true
         }
         return false
