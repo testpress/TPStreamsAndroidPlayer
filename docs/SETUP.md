@@ -39,6 +39,7 @@ This guide covers local environment setup and getting started with the **TPStrea
 
 This repository is structured as a multi-module Gradle project:
 
-- **`:tpstreams-android-player`**: The core Android SDK library built on Media3 / ExoPlayer. Provides video playback, Widevine DRM handling, offline downloads, telemetry/diagnostics, and custom player UI controls.
+- **`:tpstreams-android-player`**: The core Android SDK library built on Media3 / ExoPlayer. Provides video playback, Widevine DRM handling, Manifest Shield playback, offline downloads, telemetry/diagnostics, and custom player UI controls.
+  - Prebuilt native libraries (`libmanifest_shield.so` for `arm64-v8a`, `armeabi-v7a`, `x86`, and `x86_64`) are checked into `tpstreams-android-player/src/main/jniLibs/`, so **no NDK or CMake setup is required** in this repository. The native C++ source and build instructions live in the private [`TPStreamsAndroidManifestShield`](https://github.com/testpress/TPStreamsAndroidManifestShield) repository.
 - **`:app`**: The sample Android application demonstrating SDK integration using Jetpack Compose.
 - **`gradle/gradle-mvn-build-packages.gradle`**: Maven publication configuration for publishing to local Maven and JitPack.

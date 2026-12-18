@@ -5,8 +5,10 @@ import com.tpstreams.player.constants.PlaybackError
 import com.tpstreams.player.constants.getErrorMessage
 import com.tpstreams.player.constants.toPlaybackError
 import com.tpstreams.player.data.network.model.AssetInfo
+import com.tpstreams.player.shield.ShieldedManifestSession
 import com.tpstreams.player.util.ServerDateHeaderInterceptor
 import com.tpstreams.player.util.toPlaybackErrorFromHttpStatus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -82,6 +84,61 @@ object AssetRepository {
                 val url = runCatching { apiService.assetInfoUrl(orgId, assetId, accessToken) }.getOrNull() ?: ""
                 handleException(e, url, callback)
             }
+        }
+    }
+
+    internal sealed class ShieldedManifestResult {
+        data class Success(val session: ShieldedManifestSession, val mpdXml: String) : ShieldedManifestResult()
+        data class Failure(val failure: AssetFetchFailure) : ShieldedManifestResult()
+    }
+
+    private class HttpError(val code: Int, val url: String) :
+        Exception("Request failed with HTTP status $code")
+
+    internal fun fetchShieldedManifest(
+        orgId: String,
+        assetId: String,
+        accessToken: String,
+        shieldedManifestUrl: String,
+    ): ShieldedManifestResult {
+        var session: ShieldedManifestSession? = null
+        var currentUrl = ""
+        return try {
+            session = ShieldedManifestSession.create()
+            currentUrl = TPStreamsSDK.apiService.manifestKeyUrl(
+                orgId,
+                assetId,
+                session.clientPublicKey,
+                accessToken,
+            )
+            val sealedKey = fetchBytes(currentUrl, TPStreamsSDK.getAuthHeaders())
+
+            currentUrl = shieldedManifestUrl
+            val encryptedManifest = fetchBytes(shieldedManifestUrl)
+
+            val mpdXml = session.decryptManifest(sealedKey, encryptedManifest, assetId)
+            ShieldedManifestResult.Success(session, mpdXml)
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            session?.close()
+            val code = (t as? HttpError)?.code
+            val error = code?.toPlaybackErrorFromHttpStatus()
+                ?: (t as? Exception)?.toPlaybackError()
+                ?: PlaybackError.UNSPECIFIED
+            val exception = (t as? Exception) ?: Exception(t)
+            ShieldedManifestResult.Failure(
+                AssetFetchFailure(error, exception, code, (t as? HttpError)?.url ?: currentUrl)
+            )
+        }
+    }
+
+    private fun fetchBytes(url: String, headers: Map<String, String> = emptyMap()): ByteArray {
+        val request = Request.Builder().url(url).apply {
+            headers.forEach { (name, value) -> addHeader(name, value) }
+        }.build()
+        return client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw HttpError(response.code, url)
+            response.body?.bytes() ?: throw Exception("Empty response from server")
         }
     }
 

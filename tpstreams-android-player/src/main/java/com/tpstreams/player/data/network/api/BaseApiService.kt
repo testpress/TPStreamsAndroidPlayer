@@ -18,6 +18,15 @@ abstract class BaseApiService {
         return assetInfoUrl(orgId, assetId, accessToken)
     }
 
+    open fun manifestKeyUrl(
+        orgId: String,
+        assetId: String,
+        clientPublicKey: String,
+        accessToken: String
+    ): String {
+        throw UnsupportedOperationException("Manifest Shield is not supported by this backend")
+    }
+
     abstract fun parseAsset(json: JSONObject): AssetInfo
 }
 

@@ -17,6 +17,14 @@ class ApiServiceTest {
             "https://app.tpstreams.com/api/v1/org/assets/asset/drm_license/?access_token=token&download=true&license_duration_seconds=1000&rental_duration_seconds=1000",
             tpStreamsApi.drmLicenseUrl("org", "asset", "token", download = true, licenseDurationSeconds = 1000)
         )
+        assertEquals(
+            "https://app.tpstreams.com/api/v1/org/assets/asset/manifest_key/?client_public_key=BPubKey123_-&access_token=token",
+            tpStreamsApi.manifestKeyUrl("org", "asset", "BPubKey123_-", "token")
+        )
+        assertEquals(
+            "https://app.tpstreams.com/api/v1/org/assets/asset/manifest_key/?client_public_key=BPubKey123_-",
+            tpStreamsApi.manifestKeyUrl("org", "asset", "BPubKey123_-", "")
+        )
     }
 
     @Test
