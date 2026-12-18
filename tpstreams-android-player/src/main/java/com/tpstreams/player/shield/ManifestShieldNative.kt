@@ -33,7 +33,7 @@ internal object ManifestShieldNative {
  * A read-write lock guarantees [close] never destroys the native handle while another
  * thread is executing a native call.
  */
-internal class ManifestShieldSession private constructor(
+internal class ShieldedManifestSession private constructor(
     private val handle: Long,
 ) : Closeable {
 
@@ -94,17 +94,17 @@ internal class ManifestShieldSession private constructor(
 
     private fun checkNotClosed() {
         if (closed) {
-            throw ManifestShieldException("ManifestShieldSession has been closed")
+            throw ManifestShieldException("ShieldedManifestSession has been closed")
         }
     }
 
     companion object {
-        fun create(): ManifestShieldSession {
+        fun create(): ShieldedManifestSession {
             val handle = ManifestShieldNative.nativeCreateSession()
             if (handle == 0L) {
                 throw ManifestShieldException("Failed to create native shield session")
             }
-            return ManifestShieldSession(handle)
+            return ShieldedManifestSession(handle)
         }
     }
 }

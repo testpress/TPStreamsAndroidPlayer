@@ -17,8 +17,8 @@ import com.tpstreams.player.data.network.model.AssetInfo
 import com.tpstreams.player.download.DownloadController
 import com.tpstreams.player.download.DownloadPlaybackHandler
 import com.tpstreams.player.drm.DrmHandler
-import com.tpstreams.player.shield.ManifestShieldSession
 import com.tpstreams.player.shield.ManifestShieldDashDataSourceFactory
+import com.tpstreams.player.shield.ShieldedManifestSession
 import com.tpstreams.player.tracks.TextTrackManager
 import com.tpstreams.player.util.MediaItemUtils
 import com.tpstreams.player.util.NetworkDiagnosticsManager
@@ -65,7 +65,7 @@ internal class MediaLoader(
         private set
 
     @Volatile
-    private var activeManifestShieldSession: ManifestShieldSession? = null
+    private var activeShieldedManifestSession: ShieldedManifestSession? = null
 
     fun load() {
         CoroutineScope(Dispatchers.IO).launch {
@@ -105,8 +105,8 @@ internal class MediaLoader(
 
     /** Releases any active native Manifest Shield session. */
     fun release() {
-        activeManifestShieldSession?.close()
-        activeManifestShieldSession = null
+        activeShieldedManifestSession?.close()
+        activeShieldedManifestSession = null
     }
 
     /** Rebuilds the current DRM media item after the host app supplies a fresh token. */
@@ -215,7 +215,7 @@ internal class MediaLoader(
                         assetInfo = assetInfo,
                         mediaItem = mediaItem,
                         mediaSource = mediaSource,
-                        manifestShieldSession = result.session,
+                        shieldedManifestSession = result.session,
                         resumePositionMs = resumePositionMs,
                         resumePlayWhenReady = resumePlayWhenReady,
                     )
@@ -249,7 +249,7 @@ internal class MediaLoader(
         mediaItem: MediaItem,
         shieldedUrl: String,
         mpdXml: String,
-        session: ManifestShieldSession,
+        session: ShieldedManifestSession,
     ): MediaSource {
         val cacheDataSourceFactory = CacheDataSource.Factory()
             .setCache(DownloadController.downloadCache)
@@ -275,13 +275,13 @@ internal class MediaLoader(
         assetInfo: AssetInfo,
         mediaItem: MediaItem,
         mediaSource: MediaSource?,
-        manifestShieldSession: ManifestShieldSession? = null,
+        shieldedManifestSession: ShieldedManifestSession? = null,
         resumePositionMs: Long?,
         resumePlayWhenReady: Boolean?,
     ) {
         val job = playerScope.launch(Dispatchers.Main) {
             if (!isActive) {
-                manifestShieldSession?.close()
+                shieldedManifestSession?.close()
                 return@launch
             }
             isLiveStream = assetInfo.isLiveStream
@@ -299,9 +299,9 @@ internal class MediaLoader(
             }
 
             // Close the previous session only after ExoPlayer switches to the new MediaSource.
-            val previousSession = activeManifestShieldSession
-            activeManifestShieldSession = manifestShieldSession
-            if (previousSession != null && previousSession !== manifestShieldSession) {
+            val previousSession = activeShieldedManifestSession
+            activeShieldedManifestSession = shieldedManifestSession
+            if (previousSession != null && previousSession !== shieldedManifestSession) {
                 previousSession.close()
             }
             if (resumePositionMs != null) {
@@ -323,8 +323,10 @@ internal class MediaLoader(
             }
         }
         job.invokeOnCompletion { cause ->
-            if (cause != null && manifestShieldSession != null && activeManifestShieldSession !== manifestShieldSession) {
-                manifestShieldSession.close()
+            if (cause != null && shieldedManifestSession != null &&
+                activeShieldedManifestSession !== shieldedManifestSession
+            ) {
+                shieldedManifestSession.close()
             }
         }
     }

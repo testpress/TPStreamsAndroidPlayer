@@ -5,7 +5,7 @@ import com.tpstreams.player.constants.PlaybackError
 import com.tpstreams.player.constants.getErrorMessage
 import com.tpstreams.player.constants.toPlaybackError
 import com.tpstreams.player.data.network.model.AssetInfo
-import com.tpstreams.player.shield.ManifestShieldSession
+import com.tpstreams.player.shield.ShieldedManifestSession
 import com.tpstreams.player.util.ServerDateHeaderInterceptor
 import com.tpstreams.player.util.toPlaybackErrorFromHttpStatus
 import kotlinx.coroutines.CancellationException
@@ -88,7 +88,7 @@ object AssetRepository {
     }
 
     internal sealed class ShieldedManifestResult {
-        data class Success(val session: ManifestShieldSession, val mpdXml: String) : ShieldedManifestResult()
+        data class Success(val session: ShieldedManifestSession, val mpdXml: String) : ShieldedManifestResult()
         data class Failure(val failure: AssetFetchFailure) : ShieldedManifestResult()
     }
 
@@ -101,10 +101,10 @@ object AssetRepository {
         accessToken: String,
         shieldedManifestUrl: String,
     ): ShieldedManifestResult {
-        var session: ManifestShieldSession? = null
+        var session: ShieldedManifestSession? = null
         var currentUrl = ""
         return try {
-            session = ManifestShieldSession.create()
+            session = ShieldedManifestSession.create()
             currentUrl = TPStreamsSDK.apiService.manifestKeyUrl(
                 orgId,
                 assetId,

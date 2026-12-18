@@ -21,7 +21,7 @@ internal class ManifestShieldDashDataSourceFactory(
     private val upstreamFactory: DataSource.Factory,
     private val shieldedManifestUrl: String,
     mpdXml: String,
-    private val session: ManifestShieldSession,
+    private val session: ShieldedManifestSession,
 ) : DataSource.Factory {
 
     private val mpdBytes = mpdXml.toByteArray(Charsets.UTF_8)
@@ -81,7 +81,7 @@ private class ManifestShieldDashDataSource(
     private val upstream: DataSource,
     private val shieldedManifestUri: Uri,
     private val mpdBytes: ByteArray,
-    private val session: ManifestShieldSession,
+    private val session: ShieldedManifestSession,
 ) : DataSource {
 
     private val manifestDataSource = ByteArrayDataSource(mpdBytes)

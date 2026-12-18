@@ -34,7 +34,7 @@ class ManifestShieldCryptoInstrumentedTest {
         val segmentSeed = ByteArray(32) { (0xA0 + it).toByte() }
         val expectedMpd = "<MPD><Period><AdaptationSet><Representation/></AdaptationSet></Period></MPD>"
 
-        ManifestShieldSession.create().use { session ->
+        ShieldedManifestSession.create().use { session ->
             val clientPubB64 = session.clientPublicKey
             assertFalse(clientPubB64.contains("="))
             assertEquals(87, clientPubB64.length)
