@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.StatFs
 import android.util.Log
+import androidx.fragment.app.FragmentActivity
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.offline.Download
@@ -150,12 +151,14 @@ class DownloadClient private constructor(private val context: Context) {
     ) {
         val licenseExpireTime = offlineLicenseExpireTime ?: DownloadConstants.FIFTEEN_DAYS_IN_SECONDS
         val orgId = TPStreamsSDK.requireOrgId()
+        val activity = context as? FragmentActivity
 
         getAssetInfo(assetId, accessToken, object : AssetRepository.AssetCallback {
             override fun onSuccess(assetInfo: AssetInfo) {
                 val shieldedUrl = assetInfo.shieldedManifestUrl
                 if (shieldedUrl != null) {
                     startDownloadWithManifestShield(
+                        activity = activity,
                         assetInfo = assetInfo,
                         orgId = orgId,
                         assetId = assetId,
@@ -166,7 +169,7 @@ class DownloadClient private constructor(private val context: Context) {
                         offlineLicenseExpireTime = licenseExpireTime,
                     )
                 } else {
-                    proceedWithDownload(assetInfo, orgId, assetId, accessToken, resolution, metadata, licenseExpireTime)
+                    proceedWithDownload(activity, assetInfo, orgId, assetId, accessToken, resolution, metadata, licenseExpireTime)
                 }
             }
 
@@ -180,6 +183,7 @@ class DownloadClient private constructor(private val context: Context) {
     }
 
     private fun proceedWithDownload(
+        activity: FragmentActivity?,
         assetInfo: AssetInfo,
         orgId: String,
         assetId: String,
@@ -190,8 +194,8 @@ class DownloadClient private constructor(private val context: Context) {
     ) {
         if (resolution != null) {
             performStartDownload(assetInfo, assetInfo.title, orgId, assetId, accessToken, resolution, metadata, offlineLicenseExpireTime = offlineLicenseExpireTime)
-        } else if (context is androidx.fragment.app.FragmentActivity) {
-            showDownloadOptions(context, assetInfo, assetInfo.title, orgId, assetId, accessToken, metadata, offlineLicenseExpireTime)
+        } else if (activity != null) {
+            showDownloadOptions(activity, assetInfo, assetInfo.title, orgId, assetId, accessToken, metadata, offlineLicenseExpireTime)
         } else {
             ManifestShieldDownloadRegistry.removeInMemory(assetId)
             Log.e(TAG, "Resolution is required for non-activity contexts")
@@ -199,6 +203,7 @@ class DownloadClient private constructor(private val context: Context) {
     }
 
     private fun startDownloadWithManifestShield(
+        activity: FragmentActivity?,
         assetInfo: AssetInfo,
         orgId: String,
         assetId: String,
@@ -213,12 +218,13 @@ class DownloadClient private constructor(private val context: Context) {
                 is AssetRepository.ShieldedManifestResult.Success -> {
                     ManifestShieldDownloadRegistry.register(assetId, shieldedUrl, result.mpdXml, result.session)
                     withContext(Dispatchers.Main) {
-                        proceedWithDownload(assetInfo, orgId, assetId, accessToken, resolution, metadata, offlineLicenseExpireTime)
+                        proceedWithDownload(activity, assetInfo, orgId, assetId, accessToken, resolution, metadata, offlineLicenseExpireTime)
                     }
                 }
                 is AssetRepository.ShieldedManifestResult.Failure -> {
                     withContext(Dispatchers.Main) {
                         handleManifestShieldFailure(
+                            activity = activity,
                             assetInfo = assetInfo,
                             orgId = orgId,
                             assetId = assetId,
@@ -236,6 +242,7 @@ class DownloadClient private constructor(private val context: Context) {
     }
 
     private fun handleManifestShieldFailure(
+        activity: FragmentActivity?,
         assetInfo: AssetInfo,
         orgId: String,
         assetId: String,
@@ -248,6 +255,7 @@ class DownloadClient private constructor(private val context: Context) {
     ) {
         if (assetInfo.canFallbackToPlainDash(shieldedUrl)) {
             proceedWithDownload(
+                activity,
                 assetInfo.copy(shieldedManifestUrl = null),
                 orgId,
                 assetId,
@@ -264,7 +272,7 @@ class DownloadClient private constructor(private val context: Context) {
     }
 
     private fun showDownloadOptions(
-        activity: androidx.fragment.app.FragmentActivity,
+        activity: FragmentActivity,
         assetInfo: AssetInfo,
         title: String,
         orgId: String,
