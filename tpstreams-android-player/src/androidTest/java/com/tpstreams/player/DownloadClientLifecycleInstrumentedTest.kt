@@ -28,6 +28,31 @@ class DownloadClientLifecycleInstrumentedTest {
     }
 
     @Test
+    fun startDownloadWithoutResolution_opensPickerOnCallingActivity() {
+        val orgId = PlayerViewTestSupport.instrumentationArgumentOrDefault("orgId", PlayerViewTestSupport.DEFAULT_ORG_ID)
+        val assetId = PlayerViewTestSupport.instrumentationArgumentOrDefault("downloadAssetId", PlayerViewTestSupport.DEFAULT_NON_DRM_ASSET_ID)
+        val accessToken = PlayerViewTestSupport.instrumentationArgumentOrDefault("downloadAccessToken", PlayerViewTestSupport.DEFAULT_ACCESS_TOKEN)
+
+        ActivityScenario.launch(FullscreenTestActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                TPStreamsSDK.init(orgId, TPStreamsSDK.Provider.TPStreams, allowFallbackToL3 = true)
+                DownloadClient.getInstance(activity.applicationContext)
+                    .startDownload(activity, assetId, accessToken)
+            }
+
+            assertTrue("The download quality picker did not open", waitUntil(30_000) {
+                var isShowing = false
+                scenario.onActivity { activity ->
+                    val picker = activity.supportFragmentManager.findFragmentByTag(DownloadOptionsBottomSheet.TAG)
+                        as? DownloadOptionsBottomSheet
+                    isShowing = picker?.dialog?.isShowing == true
+                }
+                isShowing
+            })
+        }
+    }
+
+    @Test
     fun downloadPauseResumeAndRemove_emitConsistentLifecycle() {
         val orgId = PlayerViewTestSupport.instrumentationArgumentOrDefault("orgId", PlayerViewTestSupport.DEFAULT_ORG_ID)
         val assetId = PlayerViewTestSupport.instrumentationArgumentOrDefault("downloadAssetId", PlayerViewTestSupport.DEFAULT_NON_DRM_ASSET_ID)
