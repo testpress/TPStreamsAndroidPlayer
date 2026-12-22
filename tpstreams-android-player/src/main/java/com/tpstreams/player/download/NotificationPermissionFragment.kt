@@ -3,7 +3,6 @@ package com.tpstreams.player.download
 import android.Manifest
 import android.os.Build
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
 import androidx.lifecycle.Lifecycle
@@ -13,17 +12,14 @@ import androidx.fragment.app.FragmentActivity
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 class NotificationPermissionFragment : Fragment() {
 
-    private var onGrantedCallback: (() -> Unit)? = null
+    private var onPermissionRequestComplete: (() -> Unit)? = null
     private var pendingPermissionRequest = false
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { isGranted ->
-        if (isGranted) {
-            onGrantedCallback?.invoke()
-        } else {
-            Toast.makeText(requireContext(), "Allow notification permission in App settings to download videos", Toast.LENGTH_LONG).show()
-        }
+    ) {
+        // Android can run the foreground download service with notifications denied.
+        onPermissionRequestComplete?.invoke()
         if (isAdded) {
             parentFragmentManager.beginTransaction().remove(this).commit()
         }
@@ -38,7 +34,7 @@ class NotificationPermissionFragment : Fragment() {
     }
 
     fun requestPermission(callback: () -> Unit) {
-        onGrantedCallback = callback
+        onPermissionRequestComplete = callback
         
         if (isAdded && lifecycle.currentState.isAtLeast(Lifecycle.State.CREATED)) {
             permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -60,4 +56,4 @@ class NotificationPermissionFragment : Fragment() {
             fragment.requestPermission(callback)
         }
     }
-} 
+}
