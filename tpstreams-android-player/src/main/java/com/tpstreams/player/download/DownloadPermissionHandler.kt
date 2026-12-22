@@ -18,16 +18,16 @@ object DownloadPermissionHandler {
         }
     }
 
-    fun requestPermissionIfNeeded(activity: FragmentActivity, onGranted: () -> Unit) {
+    fun requestPermissionIfNeeded(activity: FragmentActivity, onComplete: () -> Unit) {
         if (hasNotificationPermission(activity)) {
-            onGranted()
+            onComplete()
             return
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            NotificationPermissionFragment.request(activity, onGranted)
+            NotificationPermissionFragment.request(activity, onComplete)
         } else {
-            onGranted()
+            onComplete()
         }
     }
-} 
+}
