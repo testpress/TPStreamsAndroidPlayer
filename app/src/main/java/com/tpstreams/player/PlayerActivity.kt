@@ -67,12 +67,14 @@ class PlayerActivity : AppCompatActivity() {
                     )
                 ),
                 ImageWatermarkConfig(
-                    imageUrl = "https://avatars.githubusercontent.com/u/10137",
+                    source = ImageWatermarkSource.Asset("sample-watermark.png"),
                     width = 50,
                     height = 50,
-                    x = 100,
-                    y = 100,
+                    y = 80,
                     opacity = 0.9f,
+                    showWhenControlsVisible = true,
+                    cornerRadius = 8f,
+                    animation = WatermarkAnimation(type = WatermarkAnimationType.PING_PONG),
                 ),
             )
         )
