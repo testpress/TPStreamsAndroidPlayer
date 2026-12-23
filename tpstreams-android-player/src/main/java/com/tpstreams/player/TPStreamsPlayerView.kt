@@ -2,8 +2,10 @@ package com.tpstreams.player
 
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.util.AttributeSet
 import android.util.Log
+import android.util.LruCache
 import android.view.MotionEvent
 import android.view.TextureView
 import android.view.View
@@ -42,6 +44,12 @@ class TPStreamsPlayerView @JvmOverloads constructor(
     private val captions = Captions(this)
     private val contextAccess = ContextAccess(this)
     private val watermarkControllers = mutableListOf<BaseWatermarkController<*>>()
+    private val imageWatermarkCache = object : LruCache<ImageWatermarkController.BitmapKey, Bitmap>(
+        IMAGE_WATERMARK_CACHE_MAX_BYTES
+    ) {
+        override fun sizeOf(key: ImageWatermarkController.BitmapKey, value: Bitmap): Int =
+            value.allocationByteCount
+    }
     private val errorViewController = PlayerErrorViewController(this)
     private val sheetManager = PlayerSheetManager(settingsPanel, captions, downloadActions) { getPlayer() }
     private val zoomController = PlayerZoomController(this)
@@ -525,13 +533,21 @@ class TPStreamsPlayerView @JvmOverloads constructor(
 
     // ── Watermark ────────────────────────────────────────────────────────
 
+    /**
+     * Replaces the displayed watermarks. This view automatically reuses cached image bitmaps
+     * for matching sources and display sizes.
+     */
     fun setWatermarks(configs: List<BaseWatermarkConfig>) {
         clearWatermarks()
 
         configs.forEach { config ->
             val controller: BaseWatermarkController<*> = when (config) {
                 is TextWatermarkConfig -> TextWatermarkController(this).also { it.apply(config) }
-                is ImageWatermarkConfig -> ImageWatermarkController(this).also { it.apply(config) }
+                is ImageWatermarkConfig -> ImageWatermarkController(this, imageWatermarkCache)
+                    .also {
+                        it.onControlsVisibilityChanged(playerControlView?.visibility == View.VISIBLE)
+                        it.apply(config)
+                    }
             }
             watermarkControllers.add(controller)
         }
@@ -570,6 +586,7 @@ class TPStreamsPlayerView @JvmOverloads constructor(
 
     companion object {
         private const val TAG = "TPStreamsPlayerView"
+        private const val IMAGE_WATERMARK_CACHE_MAX_BYTES = 4 * 1024 * 1024
 
         /**
          * Returns an [AttributeSet] that configures [PlayerView] to render video using [TextureView].
